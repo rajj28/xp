@@ -45,7 +45,7 @@ async function main(argv) {
   if (dryRun) {
     console.log('[dry-run] would run:');
     console.log(`    git clone --depth 1 ${repo} ${dir}`);
-    console.log(`    git -C ${dir} checkout ${sha}`);
+    console.log(`    git -C ${dir} checkout FETCH_HEAD`);
     console.log(`    (in ${dir}) npm ci`);
     console.log(`    (in ${dir}) npx vitest run`);
     console.log('[dry-run] touched nothing.');
@@ -68,9 +68,9 @@ async function main(argv) {
 
   let code = await sh('git', ['clone', '--depth', '1', repo, dir]);
   if (code !== 0) return code;
-  code = await sh('git', ['-C', dir, 'fetch', 'origin', sha]);
+  code = await sh('git', ['-C', dir, 'fetch', '--depth', '1', 'origin', sha]);
   if (code !== 0) return code;
-  code = await sh('git', ['-C', dir, 'checkout', sha]);
+  code = await sh('git', ['-C', dir, 'checkout', 'FETCH_HEAD']);
   if (code !== 0) return code;
   code = await sh('npm', ['install', '--no-audit', '--no-fund'], dir); // ohash v1.1.4 ships pnpm-lock.yaml only
   if (code !== 0) return code;
