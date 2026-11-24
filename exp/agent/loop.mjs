@@ -60,7 +60,7 @@ export async function loop(options) {
       // A completed run whose task tests failed (task_success: 0) is still a
       // valid observation: continue to N runs. Stop only on xp or agent
       // execution errors (spawn failure, missing metrics, ...).
-      const completed = readTaskMetrics(options.metricsFile);
+      const completed = await readTaskMetrics(path.resolve(AGENT_DIR, options.metricsFile)); // xp and run-task resolve it in AGENT_DIR
       if (completed !== null && typeof completed.task_success === 'number') {
         process.stdout.write(
           `  [xp loop] run ${run.index + 1} task_success=${completed.task_success}, continuing\n`,
