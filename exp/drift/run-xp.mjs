@@ -65,6 +65,7 @@ async function main(argv) {
     '--max', String(o.max ?? Math.max(1, cpus().length - 2)),
     '--duration-s', String(o.durationS ?? 60),
   ], { stdio: 'inherit' });
+  const loadDone = new Promise((r) => loadProc.on('close', r)); // listen before the runs: load may end first
 
   let overall = 0;
   try {
@@ -72,7 +73,7 @@ async function main(argv) {
       const code = await runXpOnce(flag, node);
       if (code !== 0) overall = code;
     }
-    await new Promise((r) => loadProc.on('close', r));
+    await loadDone;
   } finally {
     try { loadProc.kill(); } catch {}
   }

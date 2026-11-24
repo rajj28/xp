@@ -72,9 +72,9 @@ async function main(argv) {
   if (code !== 0) return code;
   code = await sh('git', ['-C', dir, 'checkout', sha]);
   if (code !== 0) return code;
-  code = await sh('npm', ['ci'], dir);
+  code = await sh('npm', ['install', '--no-audit', '--no-fund'], dir); // ohash v1.1.4 ships pnpm-lock.yaml only
   if (code !== 0) return code;
-  code = await sh(node, ['node_modules/.bin/vitest', 'run'], dir);
+  code = await sh(node, ['node_modules/vitest/vitest.mjs', 'run'], dir);
   return code === 0 ? 0 : 1;
 }
 

@@ -254,7 +254,7 @@ export function readHyperfine(path) {
   if (!existsSync(path)) return [];
   const raw = JSON.parse(readFileSync(path, 'utf8'));
   const results = raw.results || raw;
-  return results.map((r) => ({ name: r.name, times: Array.isArray(r.times) ? r.times : [] }));
+  return results.map((r) => ({ name: r.command ?? r.name, times: Array.isArray(r.times) ? r.times : [] }));
 }
 
 // Parse xp jsonl -> array of run records
