@@ -193,3 +193,12 @@ test('overhead vs running the command directly (mock server, sanity bound)', asy
   t.diagnostic(`median direct=${med(direct).toFixed(0)}ms wrapped=${med(wrapped).toFixed(0)}ms overhead=${overhead.toFixed(0)}ms`);
   assert.ok(overhead < 1000, `overhead ${overhead.toFixed(0)} ms`);
 });
+
+test('the wrapped command never sees the Flagsmith keys', async (t) => {
+  const mock = await startMock({ flags: { probe: { value: '{}', variant: 'b', inExperiment: true } } });
+  t.after(() => mock.close());
+  const show = "process.stdout.write(String(process.env.XP_ENV_KEY) + ',' + String(process.env.XP_MASTER_KEY))";
+  const r = await xp(['run', 'probe', '--', NODE, '-e', show], { mock, env: { XP_MASTER_KEY: 'e2e-master-key' } });
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(r.stdout, 'undefined,undefined');
+});

@@ -88,6 +88,9 @@ export async function runCommand({
 }) {
   const warnings = [];
   const mergedEnv = { ...process.env, ...env };
+  // Never hand xp's Flagsmith keys to the wrapped command: it may be an AI agent under test.
+  delete mergedEnv.XP_ENV_KEY;
+  delete mergedEnv.XP_MASTER_KEY;
 
   // Track file overlays for restoration
   const fileBackups = new Map(); // path -> { existed: boolean, content: string|null }
