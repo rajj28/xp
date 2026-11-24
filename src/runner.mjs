@@ -120,13 +120,16 @@ export async function runCommand({
     }
   };
 
-  // Set up signal handlers
-  const handleSignal = () => {
-    restoreFiles();
-    process.exit(1);
-  };
-  process.on('SIGINT', handleSignal);
-  process.on('SIGTERM', handleSignal);
+  // Set up signal handlers: ignore SIGINT/SIGTERM so the child receives them
+  // Save previous handlers to restore later
+  const prevSigint = process.listeners('SIGINT');
+  const prevSigterm = process.listeners('SIGTERM');
+  
+  // Ignore signals during child execution
+  process.removeAllListeners('SIGINT');
+  process.removeAllListeners('SIGTERM');
+  process.on('SIGINT', () => {});
+  process.on('SIGTERM', () => {});
 
   // Prepare spawn options
   let spawnOptions = {
@@ -182,8 +185,13 @@ export async function runCommand({
     } catch (err) {
       // Spawn error (e.g., ENOENT)
       restoreFiles();
-      process.off('SIGINT', handleSignal);
-      process.off('SIGTERM', handleSignal);
+
+      // Restore signal handlers
+      process.removeAllListeners('SIGINT');
+      process.removeAllListeners('SIGTERM');
+      for (const h of prevSigint) process.on('SIGINT', h);
+      for (const h of prevSigterm) process.on('SIGTERM', h);
+
       const durationMs = Math.round((performance.now() - startTime) * 10) / 10;
       warnings.push(`Spawn error: ${err.message}`);
       resolvePromise({
@@ -222,9 +230,11 @@ export async function runCommand({
       // Restore files
       restoreFiles();
 
-      // Remove signal handlers
-      process.off('SIGINT', handleSignal);
-      process.off('SIGTERM', handleSignal);
+      // Restore signal handlers
+      process.removeAllListeners('SIGINT');
+      process.removeAllListeners('SIGTERM');
+      for (const h of prevSigint) process.on('SIGINT', h);
+      for (const h of prevSigterm) process.on('SIGTERM', h);
 
       // Extract metrics from output
       if (metricRules.length > 0) {
@@ -289,8 +299,13 @@ export async function runCommand({
     child.on('error', (err) => {
       const durationMs = Math.round((performance.now() - startTime) * 10) / 10;
       restoreFiles();
-      process.off('SIGINT', handleSignal);
-      process.off('SIGTERM', handleSignal);
+
+      // Restore signal handlers
+      process.removeAllListeners('SIGINT');
+      process.removeAllListeners('SIGTERM');
+      for (const h of prevSigint) process.on('SIGINT', h);
+      for (const h of prevSigterm) process.on('SIGTERM', h);
+
       warnings.push(`Spawn error: ${err.message}`);
       resolvePromise({
         exitCode: 127,

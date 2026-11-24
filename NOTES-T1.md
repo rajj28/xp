@@ -12,3 +12,6 @@ Deviations:
 Gaps:
 - Git remote parsing not exercised (no git in test env)
 - Signal handling tests are minimal
+
+## Round 1
+- Fixed: SIGINT/SIGTERM handlers now ignore signals during child run so child receives them, then restore previous handlers on close (SPEC 4.3)
