@@ -361,6 +361,7 @@ function parseArgs(argv) {
   const o = {};
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
+    if (a === '--dry-run') { o.dryRun = true; continue; }
     if (a === '--hf') { o.hfPath = argv[++i]; continue; }
     if (a === '--xp') { o.xpPath = argv[++i]; continue; }
     if (a === '--out') { o.outPath = argv[++i]; continue; }
@@ -372,6 +373,12 @@ async function main(argv) {
   const o = parseArgs(argv);
   const hfPath = o.hfPath || resolve(SCRIPT_DIR, 'out', 'hf.json');
   const xpPath = o.xpPath || resolve(SCRIPT_DIR, 'out', 'xp.jsonl');
+  if (o.dryRun) {
+    console.log('[dry-run] would analyze: hf=' + hfPath + ' xp=' + xpPath);
+    if (o.outPath) console.log('[dry-run] would write: ' + o.outPath);
+    console.log('[dry-run] touched nothing.');
+    return 0;
+  }
   const analysis = analyze({ hfPath, xpPath });
   const md = toMarkdown(analysis);
   console.log(md);
