@@ -59,7 +59,7 @@ async function main(argv) {
       const p = spawn(cmd, args, {
         cwd,
         stdio: 'inherit',
-        shell: process.platform === 'win32',
+        shell: process.platform === 'win32' && cmd === 'npm', // npm is a .cmd; node and git paths may contain spaces
       });
       p.on('error', () => resolve(127));
       p.on('close', (code) => resolve(code === null ? 1 : code));
