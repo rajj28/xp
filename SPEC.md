@@ -333,3 +333,18 @@ The question: does the instruction file an agent reads (AGENTS.md) change its ta
 
 ## 6. Not in scope for the prototype
 No UI, no npm publishing, no auth flows, no retries beyond the timeouts above, no Docker image for xp itself.
+
+## 7. Pre-registered KEEP/KILL rule
+
+Committed before any measurement against a real Flagsmith server; the commit that adds this section is the pre-registration. Runs against the mock server (test/helpers/mock-flagsmith.mjs) are simulated and count toward nothing. The memo reports the outcome whichever way it falls.
+
+| Check | Passes when |
+|---|---|
+| Overhead | The median of at least 30 interleaved pairs (xp-wrapped minus direct) is at most 300 ms, against the local Flagsmith, with warm-up runs discarded. |
+| K1 (A/A drift) | Under the same load ramp, hyperfine's B-A Welch 95% CI excludes 0 while xp's interleaved CI includes 0. |
+| K2 (agent context) | Flagsmith records at least 50 exposures per arm, and its inference for `task_success` is non-null. |
+| K3 (ship) | After `xp ship`, a Windows run and a Docker run both get the winning variant, and `git status` is clean afterwards. |
+
+**KEEP** = Overhead AND K2 AND K3 AND (K1 OR at least 3 command-backed README rows). Otherwise **KILL**.
+
+A command-backed row names the exact command that produced it and the raw output file it was computed from.
