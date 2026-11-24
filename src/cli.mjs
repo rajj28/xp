@@ -161,7 +161,13 @@ async function runCommand(args, deps) {
   const flag = flagArgs[0];
 
   // Parse run-specific options
-  const runOptions = parseRunOptions(flagArgs.slice(1));
+  let runOptions;
+  try {
+    runOptions = parseRunOptions(flagArgs.slice(1));
+  } catch (e) {
+    stderr.write(`${e.message}\n`);
+    return 2;
+  }
 
   // Load config
   const cfg = config.loadConfig();
@@ -276,9 +282,17 @@ async function runCommand(args, deps) {
     flagsmith.recordExposure(session, flag, variantKey);
   }
 
-  // Prepare metric rules
+  // Prepare metric rules - validate regexes first
   const metricRules = (runOptions.metric || []).map(m => {
     const [name, regex] = m.split('=', 2);
+    if (!name || !regex) {
+      throw new Error(`[xp] invalid metric format: ${m} (expected NAME=REGEX)`);
+    }
+    try {
+      new RegExp(regex, 'm');
+    } catch (e) {
+      throw new Error(`[xp] invalid metric regex: ${regex} (${e.message})`);
+    }
     return { name, regex: new RegExp(regex, 'm') };
   });
 
@@ -340,7 +354,7 @@ async function runCommand(args, deps) {
 }
 
 function parseRunOptions(args) {
-  const { values } = parseArgs({
+  const { values, positionals } = parseArgs({
     args,
     options: {
       unit: { type: 'string' },
@@ -353,8 +367,11 @@ function parseRunOptions(args) {
       verbose: { type: 'boolean' },
     },
     allowPositionals: true,
-    strict: false,
+    strict: true,
   });
+  if (positionals.length > 0) {
+    throw new Error(`[xp] run: unknown option: ${positionals[0]}`);
+  }
   return values;
 }
 
@@ -401,6 +418,60 @@ async function initCommand(args, deps) {
     return 2;
   }
 
+  // Validate all variants, metrics, and split BEFORE creating any resources
+  // Validate variants
+  const variantEntries = initValues.variant || [];
+  for (const v of variantEntries) {
+    const [key, value] = v.split('=', 2);
+    if (!key || !value) {
+      stderr.write(`[xp] init: invalid variant format: ${v} (expected KEY=JSON)\n`);
+      return 2;
+    }
+    // Validate that value is valid JSON
+    try {
+      JSON.parse(value);
+    } catch {
+      stderr.write(`[xp] init: invalid JSON in variant value: ${v}\n`);
+      return 2;
+    }
+  }
+
+  // Validate metrics
+  for (const m of initValues.metric || []) {
+    const [name, aggregation, direction] = m.split(':', 3);
+    if (!name || !aggregation || !direction) {
+      stderr.write(`[xp] init: invalid metric format: ${m} (expected NAME:AGG:DIR)\n`);
+      return 2;
+    }
+    // Validate aggregation
+    if (!['mean', 'sum', 'count', 'min', 'max', 'occurrence'].includes(aggregation)) {
+      stderr.write(`[xp] init: invalid metric aggregation: ${aggregation} (expected mean, sum, count, min, max, occurrence)\n`);
+      return 2;
+    }
+    // Validate direction
+    if (!['up', 'down'].includes(direction)) {
+      stderr.write(`[xp] init: invalid metric direction: ${direction} (expected up or down)\n`);
+      return 2;
+    }
+  }
+
+  // Validate split percentages if provided
+  let percentages = [];
+  if (initValues.split) {
+    percentages = initValues.split.split(',').map(s => parseFloat(s.trim()));
+    for (const p of percentages) {
+      if (isNaN(p) || p < 0) {
+        stderr.write(`[xp] init: invalid percentage: ${p} (must be non-negative number)\n`);
+        return 2;
+      }
+    }
+    const sum = percentages.reduce((a, b) => a + b, 0);
+    if (sum > 100) {
+      stderr.write('[xp] init: sum of percentages exceeds 100\n');
+      return 2;
+    }
+  }
+
   const adminClient = admin.createAdmin({
     apiUrl: cfg.apiUrl,
     masterKey: cfg.masterKey,
@@ -418,11 +489,13 @@ async function initCommand(args, deps) {
   // Create MV options for variants
   const variantOptions = [];
   for (const v of initValues.variant || []) {
-    const [key, value] = v.split('=', 2);
-    if (!key || !value) {
-      stderr.write(`[xp] init: invalid variant format: ${v} (expected KEY=JSON)\n`);
-      return 2;
+    const eqIndex = v.indexOf('=');
+    if (eqIndex === -1) {
+      // Should have been caught in validation
+      continue;
     }
+    const key = v.slice(0, eqIndex);
+    const value = v.slice(eqIndex + 1);
     const option = await adminClient.createMvOption({
       featureId: feature.id,
       value,
@@ -441,7 +514,7 @@ async function initCommand(args, deps) {
     direction: 'down',
     description: 'Command duration in milliseconds',
   });
-  metricIds.push({ id: durationMetric.id, name: 'duration_ms', expectedDirection: 'decrease' });
+  metricIds.push({ metricId: durationMetric.id, name: 'duration_ms', expectedDirection: 'decrease' });
 
   const successMetric = await adminClient.createMetric({
     name: 'success',
@@ -450,15 +523,11 @@ async function initCommand(args, deps) {
     direction: 'up',
     description: 'Command success (exit code 0)',
   });
-  metricIds.push({ id: successMetric.id, name: 'success', expectedDirection: 'increase' });
+  metricIds.push({ metricId: successMetric.id, name: 'success', expectedDirection: 'increase' });
 
   // Additional metrics
   for (const m of initValues.metric || []) {
     const [name, aggregation, direction] = m.split(':', 3);
-    if (!name || !aggregation || !direction) {
-      stderr.write(`[xp] init: invalid metric format: ${m} (expected NAME:AGG:DIR)\n`);
-      return 2;
-    }
     const metric = await adminClient.createMetric({
       name,
       event: `${flag}.${name}`,
@@ -467,11 +536,10 @@ async function initCommand(args, deps) {
       description: `Custom metric: ${name}`,
     });
     const expectedDirection = direction === 'down' ? 'decrease' : 'increase';
-    metricIds.push({ id: metric.id, name, expectedDirection });
+    metricIds.push({ metricId: metric.id, name, expectedDirection });
   }
 
   // Calculate split percentages
-  let percentages = [];
   if (initValues.split) {
     percentages = initValues.split.split(',').map(s => parseFloat(s.trim()));
   } else {
@@ -480,7 +548,7 @@ async function initCommand(args, deps) {
     percentages = variantOptions.map(() => pct);
   }
 
-  // Sum must be <= 100
+  // Sum must be <= 100 (validated earlier)
   const sum = percentages.reduce((a, b) => a + b, 0);
   if (sum > 100) {
     stderr.write('[xp] init: sum of percentages exceeds 100\n');

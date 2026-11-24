@@ -32,3 +32,13 @@
 
 ## Known gaps
 - None identified in prototype scope
+
+## Round 1
+- Fixed: Send metricId in experiment payload (cli.mjs) - changed `id` to `metricId` in metric objects
+- Fixed: Validate complete init request before creating resources (cli.mjs) - added validation for variants, metrics, and split percentages before any resource creation
+- Fixed: Keep valid results visible when metric has no variants (format.mjs) - guard against undefined metric.variants
+- Fixed: Reject missing or invalid variant percentages (cli.mjs) - validated percentages earlier in the flow with proper checks
+- Fixed: Preserve /api/ when deriving events URL (config.mjs) - updated regex to only strip version suffix (/vN/), preserving /api/
+- Fixed: Validate metric regexes before recording exposure (cli.mjs) - added try/catch for regex compilation in run command
+- Fixed: Pass full variant JSON to createMvOption - split at first = only (cli.mjs) - use indexOf to split only on first =
+- Fixed: Reject unknown run options - strict parsing (cli.mjs) - enabled strict mode and check for unknown positionals

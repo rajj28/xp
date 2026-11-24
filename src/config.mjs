@@ -67,8 +67,10 @@ export function loadConfig(env = process.env, cwd = process.cwd()) {
   // eventsUrl defaults to apiUrl with trailing v1/ removed
   let finalEventsUrl = eventsUrl;
   if (!finalEventsUrl) {
-    // Remove trailing /api/v1/ or /v1/
-    finalEventsUrl = apiUrl.replace(/\/api\/v1\/$/, '/').replace(/\/v1\/$/, '/');
+    // Remove trailing /v1/ or similar version, but preserve /api/
+    // e.g., http://localhost:8000/api/v1/ -> http://localhost:8000/api/
+    //       http://localhost:8000/v1/ -> http://localhost:8000/
+    finalEventsUrl = apiUrl.replace(/\/v\d+\/$/, '/');
     if (!finalEventsUrl.endsWith('/')) finalEventsUrl += '/';
   }
 

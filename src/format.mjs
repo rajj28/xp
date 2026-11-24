@@ -24,7 +24,8 @@ export function formatResults(results) {
     const metricId = metric.metric_id;
     const metricName = findMetricName(experimentMetrics, metricId);
 
-    for (const [variantKey, data] of Object.entries(metric.variants)) {
+    const variantsData = metric.variants || {};
+    for (const [variantKey, data] of Object.entries(variantsData)) {
       if (!variants.has(variantKey)) {
         variants.set(variantKey, { n: data.n, metrics: new Map() });
       }
