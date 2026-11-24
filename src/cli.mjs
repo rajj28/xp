@@ -71,7 +71,7 @@ export async function main(argv, deps = null) {
   });
   const globalValues = globalArgs.values;
 
-  if (globalValues.help || !command) {
+  if (!globalValues.version && (globalValues.help || !command)) {
     printUsage(stderr);
     return 2;
   }
@@ -105,7 +105,8 @@ export async function main(argv, deps = null) {
     } else {
       stderr.write(`[xp] ${String(error)}\n`);
     }
-    return 1;
+    // parseArgs rejections are bad arguments: exit 2 (SPEC 4.7, item 5).
+    return typeof error?.code === 'string' && error.code.startsWith('ERR_PARSE_ARGS') ? 2 : 1;
   }
 }
 
@@ -169,20 +170,40 @@ async function runCommand(args, deps) {
     return 2;
   }
 
-  // Load config
-  const cfg = config.loadConfig();
-  const missing = [];
-  if (!cfg.envKey) missing.push('XP_ENV_KEY');
-  if (!cfg.projectId) missing.push('XP_PROJECT_ID');
-  if (missing.length > 0) {
-    stderr.write(`[xp] missing required config: ${missing.join(', ')}\n`);
-    return 2;
+  // --metric and --trait are checked here, so a bad argument exits 2 before anything runs.
+  const metricRules = [];
+  for (const m of runOptions.metric || []) {
+    const eq = m.indexOf('='); // split at the first '=' only: regexes may contain '='
+    const name = eq > 0 ? m.slice(0, eq) : '';
+    const regex = eq > 0 ? m.slice(eq + 1) : '';
+    if (!name || !regex) {
+      stderr.write(`[xp] run: invalid metric format: ${m} (expected NAME=REGEX)\n`);
+      return 2;
+    }
+    try {
+      metricRules.push({ name, regex: new RegExp(regex, 'm') });
+    } catch (e) {
+      stderr.write(`[xp] run: invalid metric regex: ${regex} (${e.message})\n`);
+      return 2;
+    }
   }
+  const userTraits = {};
+  for (const t of runOptions.trait || []) {
+    const eq = t.indexOf('=');
+    if (eq < 1) {
+      stderr.write(`[xp] run: invalid trait: ${t} (expected KEY=VALUE)\n`);
+      return 2;
+    }
+    userTraits[t.slice(0, eq)] = t.slice(eq + 1);
+  }
+
+  // Load config. `run` needs only XP_ENV_KEY; without it xp fails open (see evaluate below).
+  const cfg = config.loadConfig();
 
   // Resolve unit
   const unitKind = runOptions.unit || 'run';
   const unitResult = units.resolveUnit(unitKind, {
-    unitId: runOptions.unitId,
+    unitId: runOptions['unit-id'],
     cwd: process.cwd(),
     env: process.env,
   });
@@ -192,24 +213,23 @@ async function runCommand(args, deps) {
     xp_os: process.platform,
     xp_ci: String(!!process.env.CI),
   };
-  for (const t of runOptions.trait || []) {
-    const [key, value] = t.split('=', 2);
-    if (key) traits[key] = value;
-  }
+  Object.assign(traits, userTraits);
 
   const startTime = now();
 
-  // Evaluate flag
-  const evalResult = await flagsmith.evaluate({
-    apiUrl: cfg.apiUrl,
-    eventsUrl: cfg.eventsUrl,
-    envKey: cfg.envKey,
-    flag,
-    identity: unitResult.identifier,
-    transient: unitResult.transient,
-    traits,
-    timeoutMs: cfg.timeoutMs,
-  });
+  // Evaluate flag. Without an environment key, fail open without calling Flagsmith.
+  const evalResult = cfg.envKey
+    ? await flagsmith.evaluate({
+        apiUrl: cfg.apiUrl,
+        eventsUrl: cfg.eventsUrl,
+        envKey: cfg.envKey,
+        flag,
+        identity: unitResult.identifier,
+        transient: unitResult.transient,
+        traits,
+        timeoutMs: cfg.timeoutMs,
+      })
+    : { ok: false, error: 'XP_ENV_KEY is not set' };
 
   // Fail-open cases
   let failOpenReason = null;
@@ -277,20 +297,6 @@ async function runCommand(args, deps) {
     return 0;
   }
 
-  // Prepare metric rules - validate regexes first
-  const metricRules = (runOptions.metric || []).map(m => {
-    const [name, regex] = m.split('=', 2);
-    if (!name || !regex) {
-      throw new Error(`[xp] invalid metric format: ${m} (expected NAME=REGEX)`);
-    }
-    try {
-      new RegExp(regex, 'm');
-    } catch (e) {
-      throw new Error(`[xp] invalid metric regex: ${regex} (${e.message})`);
-    }
-    return { name, regex: new RegExp(regex, 'm') };
-  });
-
   // Record exposure BEFORE command if in experiment
   if (inExperiment && session) {
     flagsmith.recordExposure(session, flag, variantKey);
@@ -329,7 +335,7 @@ async function runCommand(args, deps) {
       identifier: unitResult.identifier,
       variant: variantKey,
       inExperiment,
-      failOpen: !!failOpenReason,
+      failOpen: useEmptyVariant, // any fallback to control, including a disabled flag
       exitCode: runResult.exitCode,
       durationMs: runResult.durationMs,
       metrics: runResult.metrics,
@@ -338,7 +344,7 @@ async function runCommand(args, deps) {
     try {
       await appendJsonLine(runOptions['log-json'], logEntry);
     } catch (e) {
-      stderr.write(`[xp] failed to write log-json: ${e.message}\\n`);
+      stderr.write(`[xp] failed to write log-json: ${e.message}\n`);
     }
   }
 
@@ -471,8 +477,9 @@ async function initCommand(args, deps) {
       return 2;
     }
     // Validate aggregation
-    if (!['mean', 'sum', 'count', 'min', 'max', 'occurrence'].includes(aggregation)) {
-      stderr.write(`[xp] init: invalid metric aggregation: ${aggregation} (expected mean, sum, count, min, max, occurrence)\n`);
+    // Only the aggregations the admin API accepts (src/admin.mjs AGGREGATIONS).
+    if (!['mean', 'sum', 'count', 'occurrence'].includes(aggregation)) {
+      stderr.write(`[xp] init: invalid metric aggregation: ${aggregation} (expected mean, sum, count, occurrence)\n`);
       return 2;
     }
     // Validate direction

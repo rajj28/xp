@@ -216,7 +216,11 @@ function formatStatistics(metrics, experimentMetrics, exposuresTimeseries) {
   output += `  winner: ${winner}\n`;
   output += `  significant: ${significant}\n`;
   output += `  p-value: ${pValue}\n`;
-  output += `  recommendation: ${winner !== 'control' && significant === 'yes' ? 'ship ' + winner : 'keep control'}\n`;
+  // Recommend shipping only on strong positive evidence for the winner itself, and never
+  // while a sample ratio mismatch makes the split suspect.
+  const winnerSignificant = bestVariant !== null && bestChance > 0.95;
+  const srmOk = srmPValue === null || srmPValue >= 0.01;
+  output += `  recommendation: ${winner !== 'control' && winnerSignificant && srmOk ? 'ship ' + winner : 'keep control'}\n`;
   if (sampleSizeWarning) {
     output += `  ${sampleSizeWarning.trim()}\n`;
   }

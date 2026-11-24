@@ -64,19 +64,19 @@ export function loadConfig(env = process.env, cwd = process.cwd()) {
   const projectId = env.XP_PROJECT_ID ?? fileConfig.projectId ?? defaults.projectId;
   const timeoutMs = parseInt(env.XP_TIMEOUT_MS ?? fileConfig.timeoutMs ?? defaults.timeoutMs, 10);
 
+  // Ensure apiUrl ends with / first, so the events URL is derived from the normalised form
+  let finalApiUrl = apiUrl;
+  if (!finalApiUrl.endsWith('/')) finalApiUrl += '/';
+
   // eventsUrl defaults to apiUrl with trailing v1/ removed
   let finalEventsUrl = eventsUrl;
   if (!finalEventsUrl) {
     // Remove trailing /v1/ or similar version, but preserve /api/
     // e.g., http://localhost:8000/api/v1/ -> http://localhost:8000/api/
     //       http://localhost:8000/v1/ -> http://localhost:8000/
-    finalEventsUrl = apiUrl.replace(/\/v\d+\/$/, '/');
-    if (!finalEventsUrl.endsWith('/')) finalEventsUrl += '/';
+    finalEventsUrl = finalApiUrl.replace(/\/v\d+\/$/, '/');
   }
-
-  // Ensure apiUrl ends with /
-  let finalApiUrl = apiUrl;
-  if (!finalApiUrl.endsWith('/')) finalApiUrl += '/';
+  if (!finalEventsUrl.endsWith('/')) finalEventsUrl += '/';
 
   return {
     apiUrl: finalApiUrl,
