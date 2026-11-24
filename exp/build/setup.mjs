@@ -64,11 +64,13 @@ async function main(argv) {
 
   let code = await sh('git', ['clone', '--depth', '1', repo, dir]);
   if (code !== 0) return code;
+  code = await sh('git', ['-C', dir, 'fetch', 'origin', sha]);
+  if (code !== 0) return code;
   code = await sh('git', ['-C', dir, 'checkout', sha]);
   if (code !== 0) return code;
-  code = await sh('npm', ['ci'], { cwd: dir });
+  code = await sh('npm', ['ci'], dir);
   if (code !== 0) return code;
-  code = await sh(node, ['node_modules/.bin/vitest', 'run'], { cwd: dir });
+  code = await sh(node, ['node_modules/.bin/vitest', 'run'], dir);
   return code === 0 ? 0 : 1;
 }
 

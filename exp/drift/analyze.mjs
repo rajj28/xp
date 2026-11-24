@@ -53,7 +53,7 @@ function lgamma(z) {
   let x = LANCZOS_P[0];
   for (let i = 1; i < LANCZOS_P.length; i++) x += LANCZOS_P[i] / (zz + i);
   const t = zz + LANCZOS_G + 0.5;
-  return Math.log(Math.sqrt(2 * Math.PI) * t ** (zz + 0.5) * Math.exp(-t) * x);
+  return 0.5 * Math.log(2 * Math.PI) + (zz + 0.5) * Math.log(t) - t + Math.log(x);
 }
 
 // Regularized incomplete beta I_x(a, b) via continued fraction (Numerical Recipes betacf)
@@ -312,7 +312,22 @@ export function analyze({ hfPath, xpPath }) {
     drift = spearmanRank(orders, durations);
   }
 
-  return { hfGroups, xpRuns, welch, xpWelch, drift };
+  // Spearman drift for hyperfine groups (run order vs time within each group)
+  let hfDrift = null;
+  if (hfGroups.length >= 2) {
+    const byName = {};
+    for (const g of hfGroups) byName[g.name] = g.times;
+    const drifts = {};
+    for (const [name, times] of Object.entries(byName)) {
+      if (times.length >= 2) {
+        const orders = times.map((_, i) => i);
+        drifts[name] = spearmanRank(orders, times);
+      }
+    }
+    hfDrift = drifts;
+  }
+
+  return { hfGroups, xpRuns, welch, xpWelch, drift, hfDrift };
 }
 
 export function toMarkdown(analysis) {
@@ -334,6 +349,11 @@ export function toMarkdown(analysis) {
   lines.push('|--------|-------|');
   lines.push(`| xp runs analyzed | ${analysis.xpRuns.length} |`);
   lines.push(`| drift (Spearman order vs duration) | ${analysis.drift !== null ? analysis.drift.toFixed(3) : '-'} |`);
+  if (analysis.hfDrift) {
+    for (const [name, d] of Object.entries(analysis.hfDrift)) {
+      lines.push(`| drift (hyperfine ${name}) | ${d !== null ? d.toFixed(3) : '-'} |`);
+    }
+  }
   return lines.join('\n');
 }
 

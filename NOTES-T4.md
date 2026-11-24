@@ -5,7 +5,8 @@ Deviations: analyze.mjs implements its own lgamma/t-distribution since Math.lgam
 Known gaps: real xp/fleet runs need a running Flagsmith, hyperfine binary, docker, and the pinned repo installed first (setup.mjs).
 
 ## Round 1
-- bin/xp.mjs missing (run/run-xp/overhead/run-docker): rejected — T3-owned CLI not in T4 worktree, 'xp' not installed, dry-run tests don't spawn it.
-- flag-values.json vitest_args vs run.mjs placeholder: fixed — added '{{vitest_args}}' to COMMAND so variant knobs are applied.
-- run-hyperfine single-string arg: rejected — hfArgs already builds separate args; reviewer finding not real.
-- analyze.mjs hyperfine seconds labelled ms: fixed — multiply hyperfine times by 1000 in toMarkdown.
+- analyze.mjs:257 command labels: rejected — r.name set by -n flags; r.command breaks byName.A/B lookup.
+- setup.mjs:69 cwd to sh: fixed — pass dir string, not {cwd: dir} object.
+- analyze.mjs:309/56: fixed — added hfDrift; log-space Lanczos formula avoids overflow.
+- setup.mjs:59/71/15: rejected — spawn resolves .cmd; already uses JS entrypoint; REPO_SHA default not a code defect.
+- setup.mjs:65 fetch before checkout: fixed — added git fetch origin <sha> before checkout.
