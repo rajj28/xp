@@ -3,6 +3,7 @@
 // SIMULATED QA FIXTURE: runs hyperfine comparing two bench invocations under load.
 // Exports out/hf.json under the script's folder. Supports --dry-run.
 import { spawn } from 'node:child_process';
+import { cpus } from 'node:os';
 import { mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -58,12 +59,14 @@ async function main(argv) {
     '--duration-s', String(o.durationS ?? 60),
   ], { stdio: 'inherit' });
 
+  const loadClose = new Promise((r) => loadProc.on('close', r));
+
   let hfCode = 0;
   try {
     const hf = spawn(hyperfine, hfArgs, { stdio: 'inherit' });
     hf.on('error', () => { hfCode = 127; });
     hfCode = await new Promise((r) => hf.on('close', r));
-    await new Promise((r) => loadProc.on('close', r));
+    await loadClose;
   } finally {
     try { loadProc.kill(); } catch {}
   }
