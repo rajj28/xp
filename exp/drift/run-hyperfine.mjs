@@ -58,7 +58,6 @@ async function main(argv) {
     '--max', String(o.max ?? Math.max(1, cpus().length - 2)),
     '--duration-s', String(o.durationS ?? 60),
   ], { stdio: 'inherit' });
-  const loadDone = new Promise((r) => loadProc.on('close', r)); // listen before the runs: load may end first
 
   const loadClose = new Promise((r) => loadProc.on('close', r));
 
