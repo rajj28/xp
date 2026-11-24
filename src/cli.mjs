@@ -422,7 +422,13 @@ async function initCommand(args, deps) {
   // Validate variants
   const variantEntries = initValues.variant || [];
   for (const v of variantEntries) {
-    const [key, value] = v.split('=', 2);
+    const eqIndex = v.indexOf('=');
+    if (eqIndex === -1) {
+      stderr.write(`[xp] init: invalid variant format: ${v} (expected KEY=JSON)\n`);
+      return 2;
+    }
+    const key = v.slice(0, eqIndex);
+    const value = v.slice(eqIndex + 1);
     if (!key || !value) {
       stderr.write(`[xp] init: invalid variant format: ${v} (expected KEY=JSON)\n`);
       return 2;

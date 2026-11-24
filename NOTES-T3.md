@@ -42,3 +42,4 @@
 - Fixed: Validate metric regexes before recording exposure (cli.mjs) - added try/catch for regex compilation in run command
 - Fixed: Pass full variant JSON to createMvOption - split at first = only (cli.mjs) - use indexOf to split only on first =
 - Fixed: Reject unknown run options - strict parsing (cli.mjs) - enabled strict mode and check for unknown positionals
+- Fixed: init variant validation splits at first = only (cli.mjs:425) - changed from split('=',2) to indexOf('=') to handle JSON values containing =
