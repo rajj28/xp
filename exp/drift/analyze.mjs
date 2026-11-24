@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // exp/drift/analyze.mjs - Analyze hyperfine and/or xp.jsonl drift results
-// SIMULATED QA FIXTURE: all analysis is computed only from raw data files.
-// Computes Welch 95% CI for difference of means (B vs A / variant vs control)
-// and Spearman correlation between run order and duration (drift).
-// Outputs a markdown table. Supports synthetic inputs via exports for unit tests.
+// All analysis is computed only from raw data files. Computes Welch 95% CI for
+// difference of means (B vs A / variant vs control) and Spearman correlation
+// between run order and duration (drift). Outputs a markdown table.
+// --dry-run prints the plan and runs nothing.
 import { readFileSync, existsSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';

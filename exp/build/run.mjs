@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // exp/build/run.mjs - Loop `xp run <flag> --unit run --log-json out/build.jsonl -- npx vitest run`
-// SIMULATED QA FIXTURE: applies variant knobs via Flagsmith (xp run) and repeats N times.
-// Supports --dry-run. Aggregates exit codes; returns the last non-zero code.
+// Applies variant knobs via Flagsmith (xp run) and repeats N times. Aggregates exit
+// codes; returns the last non-zero code. --dry-run prints the plan and runs nothing.
 import { spawn } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';

@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 // exp/fleet/run-docker.mjs - Run `xp run` inside a throwaway docker container
-// SIMULATED QA FIXTURE: runs the same xp run inside `docker run --rm node:22`
-// with this repo and the build repo mounted. Sets
-// XP_API_URL=http://host.docker.internal:<port>/api/v1/ and passes XP_ENV_KEY
-// through from the parent env (never printed). Appends to out/fleet.jsonl and
-// must NOT touch any existing container. Supports --dry-run.
+// Runs the same xp run inside `docker run --rm node:22` with this repo and the
+// build repo mounted, and mounts the host out directory so results persist.
+// Sets XP_API_URL=http://host.docker.internal:<port>/api/v1/ and passes XP_ENV_KEY
+// through from the parent env (never printed). Appends to out/fleet.jsonl and must
+// NOT touch any existing container. --dry-run prints the plan and runs nothing.
 import { spawn } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -66,6 +66,7 @@ async function main(argv) {
     'run', '--rm', '--name', CONTAINER_NAME,
     '-v', `${REPO_ROOT}:/repo`,
     '-v', `${BUILD_REPO_DIR}:/build-repo`,
+    '-v', `${OUT_DIR}:/out`,
     '-e', `XP_API_URL=${apiUrl}`,
     '-e', 'XP_ENV_KEY',
     image,

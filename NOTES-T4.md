@@ -4,6 +4,12 @@ Build-repo pinned: https://github.com/unjs/ohash at v1.1.4 (MIT, Vitest).
 Deviations: analyze.mjs implements its own lgamma/t-distribution since Math.lgamma is unavailable on this Node. run-docker.mjs is dry-run only (no real docker run per spec rule).
 Known gaps: real xp/fleet runs need a running Flagsmith, hyperfine binary, docker, and the pinned repo installed first (setup.mjs).
 
+## Round 3
+- exp/fleet/run-docker.mjs:72 fixed — added '-v ${OUT_DIR}:/out' so /out/fleet.jsonl persists after container exits.
+- exp/build/setup.mjs:71 rejected — fetch origin sha already brings the pinned object into the shallow clone; no network allowed.
+- exp/drift/overhead.mjs fixed — console.log per pair prints a real newline instead of literal backslash-n.
+- exp/drift, exp/build, exp/fleet scripts fixed — headers replaced SIMULATED QA FIXTURE with plain descriptions plus --dry-run note.
+
 ## Round 2
 - exp/build/setup.mjs:59 fixed — npm launch uses shell:true on win32 (spawn('npm') throws ENOENT otherwise).
 - exp/build/setup.mjs:71 rejected — ohash lockfile revision unverifiable offline; no network allowed.

@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // exp/drift/load.mjs - QA background load generator
-// SIMULATED QA FIXTURE: spawns one busy CPU worker every --step-s seconds up to
-// --max (default cpus - 2), then stops after --duration-s.
-// Used to create background load for drift testing.
+// Spawns one busy CPU worker every --step-s seconds up to --max (default cpus - 2),
+// then stops after --duration-s. Used to create background load for drift testing.
+// --dry-run prints the plan and runs nothing.
 import { execFile } from 'node:child_process';
 import { cpus } from 'node:os';
 import { pathToFileURL } from 'node:url';

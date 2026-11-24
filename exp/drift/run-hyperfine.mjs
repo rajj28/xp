@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // exp/drift/run-hyperfine.mjs - Start load, then run hyperfine A vs B
-// SIMULATED QA FIXTURE: runs hyperfine comparing two bench invocations under load.
-// Exports out/hf.json under the script's folder. Supports --dry-run.
+// Runs hyperfine comparing two bench invocations under load. Exports out/hf.json
+// under the script's folder. --dry-run prints the plan and runs nothing.
 import { spawn } from 'node:child_process';
 import { cpus } from 'node:os';
 import { mkdirSync } from 'node:fs';

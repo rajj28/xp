@@ -1,9 +1,8 @@
 #!/usr/bin/env node
 // exp/drift/overhead.mjs - Measure xp run overhead vs bare node
-// SIMULATED QA FIXTURE: runs N interleaved pairs of `node -e 0` vs
-// `xp run <flag> -- node -e 0`, then reports median and p90 overhead.
-// Mode --offline points XP_API_URL at a closed port to measure fail-open overhead.
-// Supports --dry-run. No network unless running for real.
+// Runs N interleaved pairs of `node -e 0` vs `xp run <flag> -- node -e 0`, then
+// reports median and p90 overhead. Mode --offline points XP_API_URL at a closed port
+// to measure fail-open overhead. --dry-run prints the plan and runs nothing.
 import { spawn } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -98,12 +97,12 @@ async function main(argv) {
     const xp = await timedXp(flag, offline);
     pairs.push({ i: i + 1, base, xp });
     if (!base.ok || !xp.ok) {
-      process.stdout.write(`pair ${i + 1}/${n} failed (base.ok=${base.ok} xp.ok=${xp.ok}), skipped\\n`);
+    console.log(`pair ${i + 1}/${n} failed (base.ok=${base.ok} xp.ok=${xp.ok}), skipped`);
       continue;
     }
     const overhead = Math.max(0, xp.duration - base.duration);
     overheads.push(overhead);
-    process.stdout.write(`pair ${i + 1}/${n} base=${base.duration.toFixed(1)}ms xp=${xp.duration.toFixed(1)}ms overhead=${overhead.toFixed(1)}ms\\n`);
+    console.log(`pair ${i + 1}/${n} base=${base.duration.toFixed(1)}ms xp=${xp.duration.toFixed(1)}ms overhead=${overhead.toFixed(1)}ms`);
   }
 
   // Persist raw pair measurements before reporting statistics.

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // exp/drift/run-xp.mjs - Run `xp run <flag>` N times sequentially under load
-// SIMULATED QA FIXTURE: starts load.mjs, then runs xp run <flag> N times, one
-// after another, appending --log-json to out/xp.jsonl. Supports --dry-run.
+// Starts load.mjs, then runs xp run <flag> N times, one after another, appending
+// --log-json to out/xp.jsonl. --dry-run prints the plan and runs nothing.
 import { spawn } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { cpus } from 'node:os';

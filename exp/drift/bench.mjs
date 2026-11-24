@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // exp/drift/bench.mjs - Fixed CPU workload for drift testing
-// SIMULATED QA FIXTURE: a deterministic sha256 loop used as a benchmark target.
-// Prints `work_ms=<n>`.
+// A deterministic sha256 loop used as a benchmark target. Prints `work_ms=<n>`.
+// --dry-run prints the plan and runs nothing.
 import { createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 
