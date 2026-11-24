@@ -234,6 +234,17 @@ export async function spawnProcess(command, args, { cwd, timeoutMs = 0 } = {}) {
   });
 }
 
+// Child `node --test` must not inherit NODE_TEST_* / NODE_OPTIONS from the
+// parent test runner: Node skips nested test invocation ("skipping running
+// files") and returns exit 0 without running any tests, which masks failures.
+export function spawnTestEnv() {
+  const env = { ...process.env };
+  for (const key of Object.keys(env)) {
+    if (key.startsWith('NODE_') || key === 'NODE_OPTIONS') delete env[key];
+  }
+  return env;
+}
+
 export function extractTotalTokens(value) {
   if (!value || typeof value !== 'object') return null;
   const directKeys = ['total_tokens', 'totalTokens', 'tokens_total'];

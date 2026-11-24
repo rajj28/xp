@@ -13,6 +13,7 @@ import {
   listTaskIds,
   resolveExpDir,
   TASKS_DIR,
+  spawnTestEnv,
 } from './support.mjs';
 
 const TEMP_ROOT = path.resolve(resolveExpDir(), 't5-test-tmp');
@@ -21,6 +22,7 @@ async function runTestsInDir(dir) {
   const child = spawn(process.execPath, ['--test'], {
     cwd: dir,
     stdio: 'pipe',
+    env: spawnTestEnv(),
   });
   child.stdout.on('data', () => {});
   child.stderr.on('data', () => {});

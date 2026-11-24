@@ -18,6 +18,7 @@ import {
   platformInfo,
   extractTotalTokens,
   formatCommand,
+  spawnTestEnv,
 } from './support.mjs';
 
 export function defaultMetricsFile(cwd) {
@@ -71,6 +72,16 @@ export async function runTask(options) {
     if (options.dryRun) {
       process.stdout.write(`${invocationHeader}${formatCommand(command, args)}\n`);
       result = { exitCode: 0, signal: null, timedOut: false, elapsedMs: 0 };
+      await writeMetricsBeforeTests(metricsFile, {
+        taskId: options.taskId,
+        agent: options.agent,
+        model: options.model,
+        timedOut: !!result.timedOut,
+        agentExit: result.exitCode,
+        agentSeconds: Math.max(0, result.elapsedMs / 1000),
+        tokens: null,
+      });
+      return 0;
     } else if (options.agent === 'fake-pass' || options.agent === 'fake-fail') {
       result = await runFakeAgent(options.agent, workspace, options.taskId, usageFile, options.timeoutMs);
     } else {
@@ -136,6 +147,7 @@ async function runTestsInWorkspace(workspace, timeoutMs) {
   const child = spawn(process.execPath, ['--test'], {
     cwd: workspace,
     stdio: 'pipe',
+    env: spawnTestEnv(),
   });
 
   let timedOut = false;
