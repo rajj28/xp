@@ -25,6 +25,7 @@ export function buildLoopOptions() {
     logJson: 'out/agent.jsonl',
     dryRun: false,
     verbose: false,
+    fakeAgent: null,
   };
 }
 
@@ -56,12 +57,32 @@ export async function loop(options) {
       cwd: AGENT_DIR,
     });
     if (result.exitCode !== 0) {
+      // A completed run whose task tests failed (task_success: 0) is still a
+      // valid observation: continue to N runs. Stop only on xp or agent
+      // execution errors (spawn failure, missing metrics, ...).
+      const completed = readTaskMetrics(options.metricsFile);
+      if (completed !== null && typeof completed.task_success === 'number') {
+        process.stdout.write(
+          `  [xp loop] run ${run.index + 1} task_success=${completed.task_success}, continuing\n`,
+        );
+        continue;
+      }
       process.stdout.write(`  [xp loop] run ${run.index + 1} exited ${result.exitCode}\n`);
       return result.exitCode;
     }
   }
 
   return 0;
+}
+
+async function readTaskMetrics(metricsFile) {
+  try {
+    const { readFile } = await import('node:fs/promises');
+    const raw = await readFile(metricsFile, 'utf8');
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
 }
 
 function buildXpCommand(options, taskId) {
@@ -79,11 +100,12 @@ function buildXpCommand(options, taskId) {
     process.execPath,
     runTaskPath,
     taskId,
-    '--agent',
-    'fake-pass',
     '--metrics-file',
-    '.xp-metrics.json',
+    options.metricsFile,
   ];
+  if (options.fakeAgent) {
+    xpArgs.push('--agent', options.fakeAgent);
+  }
   return [process.execPath, BIN_XP, ...xpArgs];
 }
 
@@ -127,6 +149,7 @@ export function parseLoopArgs(argv) {
     else if (token === '--log-json') options.logJson = argv[++index];
     else if (token === '--dry-run') options.dryRun = true;
     else if (token === '--verbose') options.verbose = true;
+    else if (token === '--fake-agent') options.fakeAgent = argv[++index];
     else throw new Error(`unexpected argument: ${token}`);
   }
   if (!Number.isFinite(options.runs) || options.runs < 1) throw new Error('--runs N must be a positive integer');

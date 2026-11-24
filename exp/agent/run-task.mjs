@@ -19,6 +19,7 @@ import {
   extractTotalTokens,
   formatCommand,
   spawnTestEnv,
+  spawnProcess,
 } from './support.mjs';
 
 export function defaultMetricsFile(cwd) {
@@ -33,7 +34,7 @@ export function buildRunTaskOptions(taskId) {
     metricsFile: defaultMetricsFile(process.cwd()),
     timeoutMs: Number(process.env.XP_TASK_TIMEOUT_MS ?? 900000),
     dryRun: false,
-    copyCurrentAgentsMd: false,
+    copyCurrentAgentsMd: true,
   };
 }
 
@@ -46,12 +47,12 @@ export async function runTask(options) {
   await copyTask(options.taskId, workspace);
 
   if (options.copyCurrentAgentsMd) {
-    const repoAgentsMd = path.join(AGENT_DIR, '..', '..', 'AGENTS.md');
+    const cwdAgentsMd = path.join(process.cwd(), 'AGENTS.md');
     try {
-      await access(repoAgentsMd);
-      await copyFile(repoAgentsMd, path.join(workspace, 'AGENTS.md'));
+      await access(cwdAgentsMd);
+      await copyFile(cwdAgentsMd, path.join(workspace, 'AGENTS.md'));
     } catch {
-      // No root AGENTS.md: xp's overlay controls this file instead.
+      // No cwd AGENTS.md: xp's overlay controls this file instead.
     }
   }
 

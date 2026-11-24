@@ -200,19 +200,23 @@ export async function spawnProcess(command, args, { cwd, timeoutMs = 0 } = {}) {
 
   let timedOut = false;
   let timer = null;
+  let killTimer = null;
+  let closed = false;
   if (timeoutMs > 0) {
     timer = setTimeout(() => {
       timedOut = true;
       child.kill('SIGTERM');
-      setTimeout(() => {
-        if (!child.killed) child.kill('SIGKILL');
+      killTimer = setTimeout(() => {
+        if (!closed) child.kill('SIGKILL');
       }, 1000).unref();
     }, timeoutMs);
   }
 
   return new Promise((resolve) => {
     child.once('error', (error) => {
+      closed = true;
       if (timer) clearTimeout(timer);
+      if (killTimer) clearTimeout(killTimer);
       resolve({
         exitCode: 127,
         signal: null,
@@ -222,7 +226,9 @@ export async function spawnProcess(command, args, { cwd, timeoutMs = 0 } = {}) {
       });
     });
     child.once('close', (code, signal) => {
+      closed = true;
       if (timer) clearTimeout(timer);
+      if (killTimer) clearTimeout(killTimer);
       resolve({
         exitCode: timedOut ? 124 : (code ?? (signal ? 1 : 0)),
         signal: signal ?? null,
