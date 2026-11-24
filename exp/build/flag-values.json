@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json.schemastore.org/flag-values.json",
+  "comment": "SIMULATED QA FIXTURE: variant documents for the vitest build experiment.",
+  "control": {
+    "vars": { "vitest_args": "" }
+  },
+  "variants": {
+    "threads": {
+      "vars": { "vitest_args": "--pool=threads" }
+    },
+    "no-isolate": {
+      "vars": { "vitest_args": "--no-isolate" }
+    }
+  },
+  "notes": "control runs vitest with default knobs; threads forces thread pools, no-isolate disables per-test file isolation."
+}
