@@ -1,6 +1,6 @@
 {
   "$schema": "https://json.schemastore.org/flag-values.json",
-  "comment": "SIMULATED QA FIXTURE: variant documents for the vitest build experiment.",
+  "comment": "Real variant values for the xp_build_vitest experiment: the flag is created from this file.",
   "control": {
     "vars": { "vitest_args": "" }
   },
