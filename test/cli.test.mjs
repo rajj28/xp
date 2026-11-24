@@ -494,7 +494,7 @@ describe('CLI - xp init', () => {
       'init', 'test_flag',
       '--control', '{}',
       '--variant', 'a={}',
-      '--split', '30,20',
+      '--split', '30',
     ], deps);
 
     const created = fakeAdmin._getCreatedExperiment();
@@ -519,7 +519,7 @@ describe('CLI - xp init', () => {
 
   test('invalid metric format fails', async () => {
     const { deps, logs } = createFakes();
-    const code = await main(['init', 'test_flag', '--control', '{}', '--metric', 'bad'], deps);
+    const code = await main(['init', 'test_flag', '--control', '{}', '--variant', 'a={}', '--metric', 'bad'], deps);
     assert.strictEqual(code, 2);
     assert.ok(logs.stderr.includes('invalid metric format'));
   });

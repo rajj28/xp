@@ -277,11 +277,6 @@ async function runCommand(args, deps) {
     return 0;
   }
 
-  // Record exposure BEFORE command if in experiment
-  if (inExperiment && session) {
-    flagsmith.recordExposure(session, flag, variantKey);
-  }
-
   // Prepare metric rules - validate regexes first
   const metricRules = (runOptions.metric || []).map(m => {
     const [name, regex] = m.split('=', 2);
@@ -295,6 +290,11 @@ async function runCommand(args, deps) {
     }
     return { name, regex: new RegExp(regex, 'm') };
   });
+
+  // Record exposure BEFORE command if in experiment
+  if (inExperiment && session) {
+    flagsmith.recordExposure(session, flag, variantKey);
+  }
 
   // Run command
   const runResult = await runner.runCommand({
@@ -335,7 +335,11 @@ async function runCommand(args, deps) {
       metrics: runResult.metrics,
       overheadMs,
     };
-    await appendJsonLine(runOptions['log-json'], logEntry);
+    try {
+      await appendJsonLine(runOptions['log-json'], logEntry);
+    } catch (e) {
+      stderr.write(`[xp] failed to write log-json: ${e.message}\\n`);
+    }
   }
 
   // Verbose output
@@ -389,7 +393,7 @@ async function initCommand(args, deps) {
   const flag = args[0];
 
   // Parse init options
-  const { values: initValues } = parseArgs({
+  const { values: initValues, positionals } = parseArgs({
     args: args.slice(1),
     options: {
       control: { type: 'string' },
@@ -399,12 +403,25 @@ async function initCommand(args, deps) {
       split: { type: 'string' },
       start: { type: 'boolean' },
     },
-    allowPositionals: true,
-    strict: false,
+    allowPositionals: false,
+    strict: true,
   });
 
+  if (positionals.length > 0) {
+    stderr.write(`[xp] init: unknown option: ${positionals[0]}\\n`);
+    return 2;
+  }
+
   if (!initValues.control) {
-    stderr.write('[xp] init: --control is required\n');
+    stderr.write('[xp] init: --control is required\\n');
+    return 2;
+  }
+
+  // Validate control as JSON
+  try {
+    JSON.parse(initValues.control);
+  } catch {
+    stderr.write(`[xp] init: --control value must be valid JSON\\n`);
     return 2;
   }
 
@@ -421,6 +438,10 @@ async function initCommand(args, deps) {
   // Validate all variants, metrics, and split BEFORE creating any resources
   // Validate variants
   const variantEntries = initValues.variant || [];
+  if (variantEntries.length === 0) {
+    stderr.write('[xp] init: at least one --variant is required\\n');
+    return 2;
+  }
   for (const v of variantEntries) {
     const eqIndex = v.indexOf('=');
     if (eqIndex === -1) {
@@ -474,6 +495,11 @@ async function initCommand(args, deps) {
     const sum = percentages.reduce((a, b) => a + b, 0);
     if (sum > 100) {
       stderr.write('[xp] init: sum of percentages exceeds 100\n');
+      return 2;
+    }
+    // Require a split percentage for every treatment variant
+    if (percentages.length !== variantEntries.length) {
+      stderr.write(`[xp] init: split must have ${variantEntries.length} percentages (one per variant), got ${percentages.length}\n`);
       return 2;
     }
   }

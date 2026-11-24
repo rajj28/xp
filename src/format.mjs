@@ -42,13 +42,26 @@ export function formatResults(results) {
   const control = variants.get(controlKey);
   const variantKeys = Array.from(variants.keys()).filter(k => k !== controlKey);
 
+  // Select a single metric for the comparison table (prefer mean aggregation)
+  let tableMetricId = null;
+  for (const metric of metrics) {
+    const expMetric = experimentMetrics.find(m => m.metric === metric.metric_id || m.id === metric.metric_id);
+    if (expMetric?.aggregation === 'mean') {
+      tableMetricId = metric.metric_id;
+      break;
+    }
+  }
+  if (!tableMetricId && metrics.length > 0) {
+    tableMetricId = metrics[0].metric_id;
+  }
+
   let output = '';
   output += formatHeader(metrics, experimentMetrics);
   output += '\n';
 
   // One row per variant (including control)
   for (const [variantKey, v] of variants) {
-    output += formatVariantRow(variantKey, v, control, metrics, experimentMetrics);
+    output += formatVariantRow(variantKey, v, control, metrics, experimentMetrics, tableMetricId);
     output += '\n';
   }
 
@@ -74,7 +87,7 @@ function formatHeader(metrics, experimentMetrics) {
   return lines.join('\n');
 }
 
-function formatVariantRow(variantKey, v, control, metrics, experimentMetrics) {
+function formatVariantRow(variantKey, v, control, metrics, experimentMetrics, tableMetricId) {
   const parts = [];
   // Variant name (truncate if too long)
   const name = variantKey.padEnd(14).slice(0, 14);
@@ -83,60 +96,50 @@ function formatVariantRow(variantKey, v, control, metrics, experimentMetrics) {
   // n
   parts.push(String(v.n).padStart(6));
 
-  // Find a mean metric to show (prefer mean aggregation)
-  let meanMetric = null;
-  for (const [metricId, data] of v.metrics) {
-    const expMetric = experimentMetrics.find(m => m.metric === metricId || m.id === metricId);
-    const agg = expMetric?.aggregation;
-    if (agg === 'mean') {
-      meanMetric = { metricId, data, aggregation: agg };
-      break;
-    }
-  }
-  if (!meanMetric) {
-    // Fallback to first metric
-    const first = v.metrics.entries().next().value;
-    if (first) {
-      meanMetric = { metricId: first[0], data: first[1], aggregation: 'mean' };
-    }
-  }
+  if (tableMetricId) {
+    const data = v.metrics.get(tableMetricId);
+    const controlData = control.metrics.get(tableMetricId);
+    
+    if (data && data.n > 0) {
+      const mean = data.sum / data.n;
+      parts.push(mean.toFixed(2).padStart(8));
 
-  if (meanMetric) {
-    const { data, metricId } = meanMetric;
-    const mean = data.n > 0 ? data.sum / data.n : 0;
-    parts.push(mean.toFixed(2).padStart(8));
+      // Lift vs control
+      let liftStr = '-'.padStart(8);
+      let ciStr = '-'.padStart(18);
+      let chanceStr = '-'.padStart(14);
 
-    // Lift vs control
-    const controlData = control.metrics.get(metricId);
-    let liftStr = '-'.padStart(8);
-    let ciStr = '-'.padStart(18);
-    let chanceStr = '-'.padStart(14);
+      if (controlData && controlData.n > 0) {
+        const controlMean = controlData.sum / controlData.n;
+        if (controlMean !== 0) {
+          const lift = (mean - controlMean) / controlMean;
+          liftStr = (lift * 100).toFixed(2).padStart(7) + '%';
+        }
 
-    if (controlData && controlData.n > 0) {
-      const controlMean = controlData.sum / controlData.n;
-      if (controlMean !== 0) {
-        const lift = (mean - controlMean) / controlMean;
-        liftStr = (lift * 100).toFixed(2).padStart(7) + '%';
-      }
-
-      // Find inference for this metric/variant
-      for (const metric of metrics) {
-        if (metric.metric_id === metricId && metric.inference && metric.inference[variantKey]) {
-          const inf = metric.inference[variantKey];
-          if (inf) {
-            const ciLow = (inf.ci_low * 100).toFixed(2);
-            const ciHigh = (inf.ci_high * 100).toFixed(2);
-            ciStr = `[${ciLow}%, ${ciHigh}%]`.padStart(18);
-            chanceStr = (inf.chance_to_win * 100).toFixed(2).padStart(13) + '%';
+        // Find inference for this metric/variant
+        for (const metric of metrics) {
+          if (metric.metric_id === tableMetricId && metric.inference && metric.inference[variantKey]) {
+            const inf = metric.inference[variantKey];
+            if (inf) {
+              const ciLow = (inf.ci_low * 100).toFixed(2);
+              const ciHigh = (inf.ci_high * 100).toFixed(2);
+              ciStr = `[${ciLow}%, ${ciHigh}%]`.padStart(18);
+              chanceStr = (inf.chance_to_win * 100).toFixed(2).padStart(13) + '%';
+            }
+            break;
           }
-          break;
         }
       }
-    }
 
-    parts.push(liftStr);
-    parts.push(ciStr);
-    parts.push(chanceStr);
+      parts.push(liftStr);
+      parts.push(ciStr);
+      parts.push(chanceStr);
+    } else {
+      parts.push('-'.padStart(8));
+      parts.push('-'.padStart(8));
+      parts.push('-'.padStart(18));
+      parts.push('-'.padStart(14));
+    }
   } else {
     parts.push('-'.padStart(8));
     parts.push('-'.padStart(8));
@@ -170,7 +173,7 @@ function formatStatistics(metrics, experimentMetrics, exposuresTimeseries) {
   // For each variant, check if any metric has significant inference
   let hasSignificant = false;
   let bestVariant = null;
-  let bestChance = 0;
+  let bestChance = 0.5; // Require positive evidence (> 0.5)
 
   for (const metric of metrics) {
     if (metric.inference) {

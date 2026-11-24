@@ -43,3 +43,13 @@
 - Fixed: Pass full variant JSON to createMvOption - split at first = only (cli.mjs) - use indexOf to split only on first =
 - Fixed: Reject unknown run options - strict parsing (cli.mjs) - enabled strict mode and check for unknown positionals
 - Fixed: init variant validation splits at first = only (cli.mjs:425) - changed from split('=',2) to indexOf('=') to handle JSON values containing =
+
+## Round 2
+- Fixed: Require at least one treatment variant (cli.mjs) - added check for variantEntries.length === 0
+- Fixed: Validate metric rules before recording exposure (cli.mjs) - moved metric validation before recordExposure call
+- Fixed: Reject invalid init options - strict parsing with allowPositionals: false, strict: true (cli.mjs)
+- Fixed: Preserve child exit code when JSON logging fails (cli.mjs) - wrapped appendJsonLine in try/catch
+- Fixed: Use same metric for every row in comparison table (format.mjs) - select single tableMetricId upfront
+- Fixed: Require positive evidence for shipment recommendation (format.mjs) - set bestChance initial to 0.5
+- Fixed: Require split percentage for every treatment (cli.mjs) - validated percentages.length === variantEntries.length
+- Fixed: Validate control value as JSON before creating feature (cli.mjs) - added JSON.parse validation
