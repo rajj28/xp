@@ -1,35 +1,28 @@
-# xp prototype: state
+# STATE: read this first (updated 2026-11-24)
 
-Updated 24 Nov 2026, evening, by the planner. This file is the restart point; keep it under 60 lines.
+Where the xp prototype stands. Interfaces: SPEC.md. Reasons: docs/DECISIONS.md. Flagsmith behaviour: docs/FLAGSMITH-FACTS.md.
 
-## Goal
-- Toggle Wars Track 3 entry: `xp run <flag> -- <cmd>` runs any command as a Flagsmith experiment.
-- The KEEP/KILL rule was pre-registered in SPEC.md before any data. Do not change it after seeing results.
+## Tasks
+| Task | State | Evidence |
+|---|---|---|
+| T1 units/variant/runner | GREEN, merged to main | 62/62 tests; review (minimax via Hermes) 0 findings |
+| T2 Flagsmith client/admin | GREEN, merged to main | 18/18 tests; review (nemotron-ultra via Hermes) 0 findings |
+| T3 CLI | needs review | 32/32 tests against the real T1/T2 modules; its out-of-scope stand-in copies of T1/T2 files were deleted; last Hermes review timed out (25 min) |
+| T4 drift/build/fleet | RED | review r0: 7 major, 1 minor; fix round 1 stopped by a low-memory kill, partial edits committed (4abd769); 16/16 tests |
+| T5 agent experiment | not reviewed | last gate: own tests 8/10; fixture tests in exp/agent/tasks/ fail by design and are excluded |
 
-## Status
-| Part | Owner | State | Evidence |
-|---|---|---|---|
-| T1 units, variant, runner | Hermes, nemotron-3-ultra | agent finished in 12.5 min | planner re-ran its tests: 62/62 pass; review pending |
-| T2 Flagsmith client, admin client, mock server | Hermes, minimax-m3.1-flash | agent finished in 20.4 min | gate pending |
-| T3 CLI | Hermes, nemotron-3-ultra | running | - |
-| T4 drift, build and fleet scripts | Hermes, nemotron-3.5-super-vl | running | - |
-| T5 agent experiments | Hermes, minimax-m3.1-flash | running | - |
-| Integration: merge, end-to-end test on the mock server | planner | not started | - |
-| Real runs: overhead, K1, K2, K3 | planner only (holds the credentials) | not started | - |
+## Main branch
+- main = scaffold + T1 + T2. `node --test test/*.test.mjs` gives 80/80.
+- Needs `@flagsmith/flagsmith` 12.6.0 (package.json). Locally, proto/node_modules is a junction to D:/t3-wt/node_modules (C: is short on space).
 
-## Verified facts (details in docs/FLAGSMITH-FACTS.md)
-- Flagsmith reports inference only at 50 or more identities per arm, so K2 needs at least 50 agent runs per arm.
-- SDK 12.6.0: `trackEvent(name, { value })`. Passing an object first throws.
-
-## Workflow (free tools; scripts in D:\t3-wt)
-1. Small tasks only: one function or one fix, at most 2 files, with a stated acceptance command. Rules: AGENTS.md.
-2. `pipeline.sh`: for each task, review.sh (a different model than the author reviews) -> fix.sh (the author fixes confirmed defects only) -> gate.sh. At most 2 fix rounds.
-3. `gate.sh` prints one line per task: tests re-run by the script, file ownership, skipped tests, review status and findings. GREEN or RED.
-4. The planner reads only gate lines and the findings of RED tasks, then merges GREEN branches.
-5. `review.sh` switches to the CodeRabbit CLI automatically once it is installed and signed in. The agent was not allowed to install it.
+## Workflow (lives in D:/t3-wt, not in this repo)
+- swarm.sh (finished) wrote T1-T5 in worktrees D:/t3-wt/T1..T5 (branches agent/T1..T5).
+- pipeline.sh [T...]: per task, review, then up to 2 rounds of fix and re-review, then gate. Summary: logs/pipeline-summary.txt. MAXJ=2 tasks at a time.
+- review.sh: CodeRabbit CLI first (context = task brief + SPEC section 4, at most 11 KB, because CodeRabbit caps context at 16 KiB); falls back to a Hermes reviewer on a different model than the author.
+- gate.sh: GREEN only with all tests passing, files inside the task's ownership, no skipped tests, review ok with 0 critical/major, and no unexplained test edits.
+- Claude Code stops background shells when RAM runs low; this has stopped the pipeline twice. Restart only when the user says so.
 
 ## Next
-1. Bring T1-T5 to GREEN through the pipeline.
-2. Merge into main, write test/e2e.test.mjs (real modules against the mock server), generate docs/CODEMAP.md.
-3. Small tasks for any integration gaps.
-4. Real runs with labelled QA data, then the KEEP/KILL memo.
+1. Pipeline for T3 T4 T5; merge GREEN branches.
+2. e2e test (real modules + mock Flagsmith): exit-code passthrough, exposure and duration events, fail-open, overhead.
+3. Real Flagsmith runs: overhead, K1, K2 (at least 50 runs per arm), K3, then the KEEP/KILL memo under the pre-registered rule.
