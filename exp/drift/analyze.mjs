@@ -254,7 +254,8 @@ export function readHyperfine(path) {
   if (!existsSync(path)) return [];
   const raw = JSON.parse(readFileSync(path, 'utf8'));
   const results = raw.results || raw;
-  return results.map((r) => ({ name: r.command ?? r.name, times: Array.isArray(r.times) ? r.times : [] }));
+  return results.map((r) => ({ name: r.command ?? r.name, times: Array.isArray(r.times) ? r.times
+    : (r.measurements ?? []).map((m) => m?.time_wall_clock?.value).filter(Number.isFinite) })); // hyperfine >= 2 exports measurements[]
 }
 
 // Parse xp jsonl -> array of run records
@@ -274,7 +275,9 @@ export function readXpJsonl(path) {
 
 export function analyze({ hfPath, xpPath }) {
   const hfGroups = readHyperfine(hfPath);
-  const xpRuns = readXpJsonl(xpPath);
+  const xpRuns = readXpJsonl(xpPath) // xp logs durationMs; fail-open rows carry no assignment
+    .filter((r) => !r.failOpen && r.inExperiment !== false)
+    .map((r) => ({ ...r, duration_ms: r.duration_ms ?? r.durationMs }));
 
   // Welch on hyperfine A vs B
   let welch = null;
