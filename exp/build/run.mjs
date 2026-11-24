@@ -16,7 +16,7 @@ const BUILD_REPO_DIR = process.env.XP_EXP_DIR
 const OUT_DIR = resolve(SCRIPT_DIR, 'out');
 const BUILD_JSONL = resolve(OUT_DIR, 'build.jsonl');
 const DEFAULT_FLAG = 'xp_build_vitest';
-const COMMAND = ['npx', 'vitest', 'run'];
+const COMMAND = ['npx', 'vitest', 'run', '{{vitest_args}}'];
 
 function parseArgs(argv) {
   const o = {};

@@ -321,7 +321,9 @@ export function toMarkdown(analysis) {
   lines.push('|--------|---|-----------|-----------|------------|-------------|');
   if (analysis.welch) {
     const w = analysis.welch;
-    lines.push(`| hyperfine A vs B | ${w.nA + w.nB} | A=${w.meanA.toFixed(2)} B=${w.meanB.toFixed(2)} | ${w.diff.toFixed(2)} | ${w.ciLow.toFixed(2)} | ${w.ciHigh.toFixed(2)} |`);
+    // hyperfine times are in seconds; the table labels milliseconds, so convert.
+    const ms = (v) => (v * 1000).toFixed(2);
+    lines.push(`| hyperfine A vs B | ${w.nA + w.nB} | A=${ms(w.meanA)} B=${ms(w.meanB)} | ${ms(w.diff)} | ${ms(w.ciLow)} | ${ms(w.ciHigh)} |`);
   }
   if (analysis.xpWelch) {
     const w = analysis.xpWelch;
