@@ -4,6 +4,7 @@
 // after another, appending --log-json to out/xp.jsonl. Supports --dry-run.
 import { spawn } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
+import { cpus } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 

@@ -39,7 +39,7 @@ async function main(argv) {
   while (Date.now() < stopAt && added < max) {
     if (Date.now() >= nextStep) {
       const worker = `
-        const end = Date.now() + ${durationMs};
+        const end = ${stopAt};
         while (Date.now() < end) {}
       `;
       execFile(process.execPath, ['-e', worker], { stdio: 'ignore' });

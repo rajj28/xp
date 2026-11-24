@@ -5,7 +5,7 @@
 // Mode --offline points XP_API_URL at a closed port to measure fail-open overhead.
 // Supports --dry-run. No network unless running for real.
 import { spawn } from 'node:child_process';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -43,8 +43,12 @@ function timedNode() {
   return new Promise((resolve) => {
     const start = performance.now();
     const p = spawn(process.execPath, ['-e', '0'], { stdio: 'ignore' });
-    p.on('error', () => resolve(0));
-    p.on('close', () => resolve(performance.now() - start));
+    let failed = false;
+    p.on('error', () => { failed = true; resolve({ duration: 0, ok: false }); });
+    p.on('close', (code) => {
+      const duration = performance.now() - start;
+      resolve({ duration, ok: !failed && code === 0 });
+    });
   });
 }
 
@@ -56,8 +60,12 @@ function timedXp(flag, offline) {
     const p = spawn(process.execPath, [XP_CLI, 'run', flag, '--', process.execPath, '-e', '0'], {
       stdio: 'ignore', env,
     });
-    p.on('error', () => resolve(0));
-    p.on('close', () => resolve(performance.now() - start));
+    let failed = false;
+    p.on('error', () => { failed = true; resolve({ duration: 0, ok: false }); });
+    p.on('close', (code) => {
+      const duration = performance.now() - start;
+      resolve({ duration, ok: !failed && code === 0 });
+    });
   });
 }
 
@@ -84,11 +92,29 @@ async function main(argv) {
   }
 
   const overheads = [];
+  const pairs = [];
   for (let i = 0; i < n; i++) {
     const base = await timedNode();
     const xp = await timedXp(flag, offline);
-    overheads.push(Math.max(0, xp - base));
-    process.stdout.write(`pair ${i + 1}/${n} base=${base.toFixed(1)}ms xp=${xp.toFixed(1)}ms overhead=${overheads[i].toFixed(1)}ms\n`);
+    pairs.push({ i: i + 1, base, xp });
+    if (!base.ok || !xp.ok) {
+      process.stdout.write(`pair ${i + 1}/${n} failed (base.ok=${base.ok} xp.ok=${xp.ok}), skipped\\n`);
+      continue;
+    }
+    const overhead = Math.max(0, xp.duration - base.duration);
+    overheads.push(overhead);
+    process.stdout.write(`pair ${i + 1}/${n} base=${base.duration.toFixed(1)}ms xp=${xp.duration.toFixed(1)}ms overhead=${overhead.toFixed(1)}ms\\n`);
+  }
+
+  // Persist raw pair measurements before reporting statistics.
+  const pairsPath = resolve(OUT_DIR, 'overhead-pairs.json');
+  try {
+    writeFileSync(pairsPath, JSON.stringify(pairs, null, 2), 'utf8');
+  } catch { /* best effort */ }
+
+  if (overheads.length === 0) {
+    console.log('no successful pairs to report');
+    return 0;
   }
 
   const med = median(overheads);

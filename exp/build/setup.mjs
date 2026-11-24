@@ -56,7 +56,11 @@ async function main(argv) {
 
   function sh(cmd, args, cwd) {
     return new Promise((resolve) => {
-      const p = spawn(cmd, args, { cwd, stdio: 'inherit' });
+      const p = spawn(cmd, args, {
+        cwd,
+        stdio: 'inherit',
+        shell: process.platform === 'win32',
+      });
       p.on('error', () => resolve(127));
       p.on('close', (code) => resolve(code === null ? 1 : code));
     });
