@@ -27,3 +27,12 @@ test('run-hyperfine --dry-run prints plan and exits 0', async () => {
   assert.ok(r.out.includes('would run: hyperfine'));
   assert.ok(r.out.includes('would export:'));
 });
+
+test('run-hyperfine --export-json resolves the dry-run output path from cwd', async () => {
+  const exportPath = 'custom output/hyperfine.json';
+  const expected = resolvePath(exportPath);
+  const r = await runHyperfine(['--dry-run', '--export-json', exportPath]);
+  assert.strictEqual(r.code, 0);
+  assert.ok(r.out.includes(`--export-json ${expected} -n A`));
+  assert.ok(r.out.includes(`would export: ${expected}\n`));
+});

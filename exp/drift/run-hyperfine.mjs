@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // exp/drift/run-hyperfine.mjs - Start load, then run hyperfine A vs B
-// Runs hyperfine comparing two bench invocations under load. Exports out/hf.json
-// under the script's folder. --dry-run prints the plan and runs nothing.
+// Compares two bench invocations under load. Exports to --export-json (default
+// out/hf.json). --dry-run prints the plan and runs nothing.
 import { spawn } from 'node:child_process';
 import { cpus } from 'node:os';
 import { mkdirSync } from 'node:fs';
@@ -20,6 +20,7 @@ function parseArgs(argv) {
     const a = argv[i];
     if (a === '--dry-run') { o.dryRun = true; continue; }
     if (a === '--runs') { o.runs = Number(argv[++i]); continue; }
+    if (a === '--export-json') { o.exportJson = argv[++i]; continue; }
     if (a === '--step-s') { o.stepS = Number(argv[++i]); continue; }
     if (a === '--max') { o.max = Number(argv[++i]); continue; }
     if (a === '--duration-s') { o.durationS = Number(argv[++i]); continue; }
@@ -34,14 +35,15 @@ async function main(argv) {
   const hyperfine = process.env.HYPERFINE || 'hyperfine';
   const node = process.execPath;
   const benchCmd = `"${node}" "${BENCH}"`;
+  const exportPath = o.exportJson ? resolve(o.exportJson) : HF_JSON;
 
   if (!dryRun) {
-    mkdirSync(OUT_DIR, { recursive: true });
+    mkdirSync(dirname(exportPath), { recursive: true });
   }
 
   const hfArgs = [
     '--runs', String(runs),
-    '--export-json', HF_JSON,
+    '--export-json', exportPath,
     '-n', 'A', benchCmd,
     '-n', 'B', benchCmd,
   ];
@@ -49,7 +51,7 @@ async function main(argv) {
   if (dryRun) {
     console.log('[dry-run] would start: node load.mjs (background load)');
     console.log(`[dry-run] would run: ${hyperfine} ${hfArgs.join(' ')}`);
-    console.log(`[dry-run] would export: ${HF_JSON}`);
+    console.log(`[dry-run] would export: ${exportPath}`);
     return 0;
   }
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // exp/drift/run-xp.mjs - Run `xp run <flag>` N times sequentially under load
 // Starts load.mjs, then runs xp run <flag> N times, one after another, appending
-// --log-json to out/xp.jsonl. --dry-run prints the plan and runs nothing.
+// to --log-json (default out/xp.jsonl). --dry-run prints the plan and runs nothing.
 import { spawn } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { cpus } from 'node:os';
@@ -23,6 +23,7 @@ function parseArgs(argv) {
     if (a === '--dry-run') { o.dryRun = true; continue; }
     if (a === '--runs') { o.runs = Number(argv[++i]); continue; }
     if (a === '--flag') { o.flag = argv[++i]; continue; }
+    if (a === '--log-json') { o.logJson = argv[++i]; continue; }
     if (a === '--step-s') { o.stepS = Number(argv[++i]); continue; }
     if (a === '--max') { o.max = Number(argv[++i]); continue; }
     if (a === '--duration-s') { o.durationS = Number(argv[++i]); continue; }
@@ -30,10 +31,10 @@ function parseArgs(argv) {
   return o;
 }
 
-async function runXpOnce(flag, node) {
+async function runXpOnce(flag, node, logPath) {
   return new Promise((resolve) => {
     const proc = spawn(process.execPath, [
-      XP_CLI, 'run', flag, '--unit', 'run', '--log-json', XP_JSONL, '--', node, BENCH,
+      XP_CLI, 'run', flag, '--unit', 'run', '--log-json', logPath, '--', node, BENCH,
     ], { stdio: 'inherit' });
     proc.on('error', () => resolve(127));
     proc.on('close', (code) => resolve(code === null ? 1 : code));
@@ -46,17 +47,18 @@ async function main(argv) {
   const runs = Number.isFinite(o.runs) ? o.runs : 5;
   const flag = o.flag || 'xp_drift';
   const node = process.execPath;
+  const logPath = o.logJson ? resolve(o.logJson) : XP_JSONL;
 
   if (!dryRun) {
-    mkdirSync(OUT_DIR, { recursive: true });
+    mkdirSync(dirname(logPath), { recursive: true });
   }
 
-  const xpCmd = `node ${XP_CLI} run ${flag} --unit run --log-json ${XP_JSONL} -- ${node} ${BENCH}`;
+  const xpCmd = `node ${XP_CLI} run ${flag} --unit run --log-json ${logPath} -- ${node} ${BENCH}`;
 
   if (dryRun) {
     console.log('[dry-run] would start: node load.mjs (background load)');
     console.log(`[dry-run] would run (x${runs}): ${xpCmd}`);
-    console.log(`[dry-run] would append to: ${XP_JSONL}`);
+    console.log(`[dry-run] would append to: ${logPath}`);
     return 0;
   }
 
@@ -70,7 +72,7 @@ async function main(argv) {
   let overall = 0;
   try {
     for (let i = 0; i < runs; i++) {
-      const code = await runXpOnce(flag, node);
+      const code = await runXpOnce(flag, node, logPath);
       if (code !== 0) overall = code;
     }
     await loadDone;

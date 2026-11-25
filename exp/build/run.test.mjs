@@ -33,3 +33,12 @@ test('run missing flag uses default', async () => {
   assert.strictEqual(r.code, 0);
   assert.ok(r.out.includes('flag=xp_build_vitest'));
 });
+
+test('run --log-json resolves the dry-run output path from cwd', async () => {
+  const logPath = 'custom output/build.jsonl';
+  const expected = resolvePath(logPath);
+  const r = await runBuild(['--dry-run', '--log-json', logPath]);
+  assert.strictEqual(r.code, 0);
+  assert.ok(r.out.includes(`--log-json ${expected} --`));
+  assert.ok(r.out.includes(`would append to: ${expected}\n`));
+});

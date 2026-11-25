@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-// exp/build/run.mjs - Loop `xp run <flag> --unit run --log-json out/build.jsonl -- npx vitest run`
-// Applies variant knobs via Flagsmith (xp run) and repeats N times. Aggregates exit
-// codes; returns the last non-zero code. --dry-run prints the plan and runs nothing.
+// exp/build/run.mjs - Repeat `npx vitest run` with variant knobs via xp run.
+// Appends results to --log-json (default out/build.jsonl).
+// --dry-run prints the plan and runs nothing.
 import { spawn } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -25,14 +25,15 @@ function parseArgs(argv) {
     if (a === '--dry-run') { o.dryRun = true; continue; }
     if (a === '--runs') { o.runs = Number(argv[++i]); continue; }
     if (a === '--flag') { o.flag = argv[++i]; continue; }
+    if (a === '--log-json') { o.logJson = argv[++i]; continue; }
   }
   return o;
 }
 
-async function runXpOnce(flag) {
+async function runXpOnce(flag, logPath) {
   return new Promise((resolve) => {
     const proc = spawn(process.execPath, [
-      XP_CLI, 'run', flag, '--unit', 'run', '--log-json', BUILD_JSONL, '--', ...COMMAND,
+      XP_CLI, 'run', flag, '--unit', 'run', '--log-json', logPath, '--', ...COMMAND,
     ], { cwd: BUILD_REPO_DIR, stdio: 'inherit' });
     proc.on('error', () => resolve(127));
     proc.on('close', (code) => resolve(code === null ? 1 : code));
@@ -44,17 +45,18 @@ async function main(argv) {
   const dryRun = !!o.dryRun;
   const runs = Number.isFinite(o.runs) ? o.runs : 3;
   const flag = o.flag || DEFAULT_FLAG;
+  const logPath = o.logJson ? resolve(o.logJson) : BUILD_JSONL;
 
   if (!dryRun) {
-    mkdirSync(OUT_DIR, { recursive: true });
+    mkdirSync(dirname(logPath), { recursive: true });
   }
 
-  const cmd = `node ${XP_CLI} run ${flag} --unit run --log-json ${BUILD_JSONL} -- ${COMMAND.join(' ')}`;
+  const cmd = `node ${XP_CLI} run ${flag} --unit run --log-json ${logPath} -- ${COMMAND.join(' ')}`;
   console.log(`Build experiment: flag=${flag} runs=${runs} cwd=${BUILD_REPO_DIR}`);
 
   if (dryRun) {
     console.log('[dry-run] would run (x' + runs + '): ' + cmd);
-    console.log('[dry-run] would append to: ' + BUILD_JSONL);
+    console.log('[dry-run] would append to: ' + logPath);
     console.log('[dry-run] touched nothing.');
     return 0;
   }
@@ -62,7 +64,7 @@ async function main(argv) {
   let overall = 0;
   for (let i = 0; i < runs; i++) {
     process.stdout.write(`run ${i + 1}/${runs}: `);
-    const code = await runXpOnce(flag);
+    const code = await runXpOnce(flag, logPath);
     if (code !== 0) overall = code;
     process.stdout.write(`exit=${code}\n`);
   }

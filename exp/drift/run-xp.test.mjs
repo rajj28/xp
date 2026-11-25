@@ -27,3 +27,12 @@ test('run-xp --dry-run prints plan and exits 0', async () => {
   assert.ok(r.out.includes('would run (x3):'));
   assert.ok(r.out.includes('would append to:'));
 });
+
+test('run-xp --log-json resolves the dry-run output path from cwd', async () => {
+  const logPath = 'custom output/drift.jsonl';
+  const expected = resolvePath(logPath);
+  const r = await runXp(['--dry-run', '--log-json', logPath]);
+  assert.strictEqual(r.code, 0);
+  assert.ok(r.out.includes(`--log-json ${expected} --`));
+  assert.ok(r.out.includes(`would append to: ${expected}\n`));
+});
