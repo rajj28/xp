@@ -1,0 +1,12 @@
+Variant        n      mean     lift      CI (95%)       chance_to_win
+───────────────────────────────────────────────────────────────────────────
+control             72   3322.32     0.00%                   -               -
+threads             62   3270.99    -1.54%    [-2.93%, -0.16%]          98.58%
+no-isolate          64   3463.85     4.26%      [3.07%, 5.45%]           0.00%
+
+Statistics:
+  winner: threads
+  significant: yes
+  p-value: -
+  recommendation: ship threads
+

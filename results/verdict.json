@@ -1,0 +1,102 @@
+{
+  "overhead_underload": {
+    "n": 60,
+    "median": 200.7,
+    "p90": 225.4,
+    "min": 186.1,
+    "max": 2201.4,
+    "over1s": 1,
+    "pass": true
+  },
+  "build": {
+    "metric": "duration_ms",
+    "minN": 62,
+    "nonNull": true,
+    "pass": true
+  },
+  "k1": {
+    "hyperfine": {
+      "nA": 20,
+      "nB": 20,
+      "meanA": 486.4,
+      "meanB": 595.2,
+      "diff": 108.9,
+      "lo": 79.9,
+      "hi": 137.9,
+      "df": 37.9
+    },
+    "xp": {
+      "nA": 19,
+      "nB": 18,
+      "meanA": 636.7,
+      "meanB": 634,
+      "diff": -2.7,
+      "lo": -53.4,
+      "hi": 48,
+      "df": 26.2
+    },
+    "xpRows": 37,
+    "xpRowsDropped": 3,
+    "pass": true
+  },
+  "K2-EARLY": {
+    "metric": "task_success",
+    "minN": 50,
+    "nonNull": true,
+    "pass": true
+  },
+  "k2": {
+    "metric": "task_success",
+    "minN": 61,
+    "nonNull": true,
+    "pass": true
+  },
+  "k3": {
+    "expect": "conventions",
+    "windows": {
+      "labels": [
+        "conventions",
+        "conventions",
+        "conventions",
+        "conventions",
+        "conventions",
+        "conventions",
+        "conventions",
+        "conventions",
+        "conventions",
+        "conventions"
+      ],
+      "runs": 10,
+      "reached": 10,
+      "ok": 10
+    },
+    "docker": {
+      "labels": [
+        "conventions",
+        "conventions",
+        "conventions",
+        "conventions",
+        "conventions",
+        "conventions",
+        "conventions",
+        "conventions",
+        "conventions",
+        "conventions"
+      ],
+      "runs": 10,
+      "reached": 10,
+      "ok": 10
+    },
+    "git": "clean",
+    "pass": true
+  },
+  "overhead_quiet": {
+    "n": 60,
+    "median": 204.2,
+    "p90": 223.5,
+    "min": 185.5,
+    "max": 234.9,
+    "over1s": 0,
+    "pass": true
+  }
+}
