@@ -86,6 +86,7 @@ export async function runTask(options) {
     } else if (options.agent === 'fake-pass' || options.agent === 'fake-fail') {
       result = await runFakeAgent(options.agent, workspace, options.taskId, usageFile, options.timeoutMs);
     } else {
+      process.env.TERMINAL_CWD = workspace; // hermes ignores the process cwd: its tools and prompt use TERMINAL_CWD, else the home dir
       result = await spawnProcess(command, args, {
         cwd: workspace,
         timeoutMs: options.timeoutMs,
