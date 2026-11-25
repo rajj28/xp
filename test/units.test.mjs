@@ -1,6 +1,9 @@
 import { test, describe, it, beforeEach, afterEach } from 'node:test';
 import { strict as assert } from 'node:assert';
 import { sha16, resolveUnit } from '../src/units.mjs';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 
 describe('units.mjs', () => {
   describe('sha16', () => {
@@ -76,7 +79,7 @@ describe('units.mjs', () => {
     });
 
     it('repo falls back to cwd when no git/env', () => {
-      const testCwd = process.cwd();
+      const testCwd = fs.mkdtempSync(path.join(os.tmpdir(), 'xp-units-')) // an empty dir: a clone of this repo has a git remote;
       const result = resolveUnit('repo', { ...baseOpts, cwd: testCwd });
       assert.equal(result.source, 'cwd');
       assert.equal(result.identifier, `xp-repo-${sha16(testCwd)}`);
