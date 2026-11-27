@@ -6,3 +6,4 @@ xp.config.json
 .env
 .secrets/
 .xp-admin.json
+.xp-quickstart/

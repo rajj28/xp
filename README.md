@@ -1,21 +1,42 @@
-# xp: Flagsmith experiments for any command
+# xp
 
-`xp run <flag> -- <command>` turns any dev, CI or AI-agent command into a Flagsmith A/B experiment. xp asks Flagsmith for a variant, applies it to the command (env vars, args, `{{vars}}` in the command line, or files such as `AGENTS.md`), runs the command, restores the files, and reports the outcome and duration to Flagsmith. `xp results` shows Flagsmith's inference and `xp ship` rolls the winner out to every machine.
+**Measure a change to any build, test, or agent command. Roll it out with Flagsmith when it wins and its guardrails pass.**
 
-Built for Toggle Wars Track 3 (WeMakeDevs x Flagsmith). Verdict on our own pre-registered rule: **KEEP** (see [MEMO.md](MEMO.md)).
+Teams pick test settings and agent tools before they have measured the tradeoffs. xp runs their existing command with variants assigned by self-hosted Flagsmith, records correctness and time, and rolls out the winner through the same flag. In this demo, the full command for a three-read task took **41% less time** with MCP, and the team test command took **44% less time** with four workers.
 
-**Demo video (2:22):** [xp-demo.mp4](https://github.com/rajj28/xp/releases/download/v1.0.0/xp-demo.mp4), a real Windows cmd recording against self-hosted Flagsmith, narrated. Waits are sped up and labelled; every number is a real Flagsmith result.
+**Toggle Wars Track 3** | [Watch the 1:39 demo](https://github.com/rajj28/xp/releases/download/v1.1.0/xp-toggle-wars-demo.mp4) | [Run it locally](#run-it-locally) | [Inspect the evidence](#demo-evidence) | [Connect your team](#connect-your-teams-flagsmith)
 
-## Track 03 at a glance
+At **0:00** xp compares the official Flagsmith CLI with the official MCP server and a local Qwen agent verifies the shipped route. At **0:33** a developer clones xp in VS Code, connects a Flagsmith project and environment, and sees the existing test command run with the winning setting.
 
-| Judges look for | Where it is in xp |
-|---|---|
-| **Self-hosted Flagsmith** | Everything here ran on self-hosted Flagsmith 2.295.2 (official Docker images, Experimentation on). `quickstart/` brings up the same stack in about 3 minutes, and the demo workflow brings it up inside a GitHub runner. |
-| **Flagsmith is core** | Flagsmith does all of the experiment: the multivariate flag holds the variants, identities pick the arm, events carry the metrics, Experimentation computes the lift, the 95% CI and the chance to win, and `xp ship` rolls the winner out through the same flag. xp keeps no statistics of its own. |
-| **Integrations and plugins** | `action.yml`, a GitHub Action: any CI step becomes an experiment arm, and Flagsmith's verdict lands in the job summary. `--json` and `--markdown` for bots and PR comments. |
-| **Developer tools** | One CLI: `xp init / run / ab / results / ship`. Coloured verdict and a live progress bar in a terminal, plain text in pipes. Fail-open: if Flagsmith is down, your command still runs (control). |
-| **Easy for others to reuse** | `npm install`, then three quickstart commands; or fork the repo and run the **xp demo** workflow. 197 tests (`npm test`). Every number below has its command and raw data in `results/`. |
-| **Impact** | Real questions answered on real tools: is fresh-session retry worth it for an AI coding agent (no: 35% more tokens, no more fixes), do the popular vitest speed tips help (`--no-isolate` made ohash 4.3% *slower*), does gzip level 1 pay off. |
+## Run it locally
+
+With **Node 20+** and **Docker Compose running**, paste these lines into your terminal.
+
+```sh
+git clone https://github.com/rajj28/xp.git
+cd xp
+node quickstart/start.mjs
+```
+
+The command installs dependencies, starts self-hosted Flagsmith, creates the local project, and runs a real gzip experiment. Flagsmith compares compression speed. xp rolls out the winner if all its measured runs succeed and the mean output size stays within the limit. The quickstart verifies six follow-up runs and prints the dashboard URL and experiment name. A fresh database took **2:46** on our Windows test machine with cached container images. Docker may pull the images first.
+
+Stop the local stack with `node quickstart/start.mjs --stop`. To connect an existing project and get a CI step for your own command, use [the guided team setup](#connect-your-teams-flagsmith).
+
+## Demo evidence
+
+| Workflow | Observed result | Evidence |
+|---|---|---|
+| **Choose how an agent reads Flagsmith** | Official MCP cut the full wrapped command time by **40.76%** and the measured time of the three reads by **49.98%** over 132 tasks. All 396 reads returned the expected value. All six post-rollout tasks used MCP. A separate local Qwen run verified the shipped route. | [Results, raw task logs, and replay](results/toolchain/) |
+| **Tune a team's existing test command** | Four workers reduced mean command time by **43.90%** over 130 measured runs. All measured runs passed. The follow-up got the shipped setting and passed all 66 tests. | [Results and raw run logs](results/ci-workers/) |
+| **Choose how an agent retries failed CI** | Starting fresh used **35% more tokens** over 120 recoveries, with no measurable improvement in fix rate. | [Raw recovery results](results/fork/) and [integrity check](results/fork/INTEGRITY.md) |
+
+Measurements are from local runs against self-hosted Flagsmith 2.295.2. The CLI and MCP timings cover the tool workload. The separate Qwen check verifies that an agent follows the shipped route.
+
+## Track 3
+
+- **Flagsmith is the experiment engine.** A multivariate flag assigns the variant, Experimentation computes the result, and the flag rolls out the winner. xp wraps the command and sends measured outcomes.
+- **Teams can reuse it.** `xp connect` guides project and environment selection by name and generates a CircleCI step. The GitHub Action can write the verdict into a job summary. [CircleCI config](.circleci/config.yml) | [GitHub Action](action.yml)
+- **Agents can use it too.** Flagsmith can select a read tool, a retry strategy, or an overlay such as `AGENTS.md`. [Agent toolchain recipe](exp/toolchain/README.md)
 
 ## Why
 
@@ -37,22 +58,9 @@ CI = 95% confidence interval from Flagsmith's own inference (K1 uses Welch inter
 
 `exp/finish/finish.sh` is the driver that ran everything above in order and wrote `results/SUMMARY.txt` (it has absolute paths for our machine; read it as the exact record of what ran).
 
-## Quickstart: self-hosted Flagsmith plus a real experiment, about 3 minutes
-
-You need Docker and Node 20 or newer. Run from the repo root:
-
-```sh
-npm install
-docker compose -f quickstart/docker-compose.yml up -d   # self-hosted Flagsmith 2.295.2 with Experimentation, on localhost:8000
-node quickstart/setup.mjs    # creates the org, project, environment and keys, and writes ./xp.config.json (gitignored)
-node quickstart/demo.mjs     # one xp ab command: gzip level 6 vs 1, 120+ real runs, Flagsmith's verdict, ships the winner
-```
-
-On a fresh install, setup took 101 s (most of it database migrations). The demo took 22 s on our laptop: 100 planned runs split 56/44, so xp topped up 14 more runs until every arm had the 50 Flagsmith needs, then Flagsmith said level 1 cut wall time by 12.68%, 95% CI [-16.44%, -8.93%], 100% chance to win (n = 63 / 51), and xp shipped it. The `bytes` metric shows the cost: output about 4% larger. Your numbers will vary by machine. After setup, `xp` reads `./xp.config.json`, so no env vars are needed. Port 8000 taken? Set `XP_QS_PORT` and pass `--url` to setup. Start over with `docker compose -f quickstart/docker-compose.yml down -v`, then delete `xp.config.json`.
-
 ## Connect your team's Flagsmith
 
-Install xp with the repo's install steps, then run this from the root of the team project:
+After [installing xp](#install), then run this from the root of the team project:
 
 ```sh
 xp connect ci_tests --vars workers=1,4 -- node --test '--test-concurrency={{workers|1}}'
@@ -60,7 +68,7 @@ xp connect ci_tests --vars workers=1,4 -- node --test '--test-concurrency={{work
 
 Enter the Flagsmith URL and a project-capable admin key, then select a project and environment by name. xp saves a local Git-ignored configuration, creates and starts the experiment, and prints a CircleCI step with your command. Copy the environment SDK key to the CI project's `XP_ENV_KEY` secret. The generated test step uses only that key. Use `xp results ci_tests --wait` and `xp ship` locally once enough measurements arrive.
 
-The [CircleCI demo](.circleci/config.yml) runs real xp tests against self-hosted Flagsmith on a hosted runner. A success guardrail applies before any automatic rollout, and the follow-up run records the assignment.
+The same workflow was exercised locally with a self-hosted Flagsmith environment key. The [CircleCI config](.circleci/config.yml) is available for hosted use. The recorded verification is local.
 
 ## In CI: the GitHub Action
 
@@ -88,7 +96,7 @@ The [CircleCI demo](.circleci/config.yml) runs real xp tests against self-hosted
 
 Inputs: `command` (`run`, `ab`, `results`, `init`, `ship`), `flag`, `run` (the shell command; `{{name}}` placeholders come from the variant), `args` (extra xp options, split on spaces), and `api-url`, `environment-key`, `master-key`, `project-id` (or an `xp.config.json` in the workspace). Keys go in secrets; xp removes them from the environment of the command it runs.
 
-Try it with nothing to set up: fork this repo and run the **xp demo** workflow (`.github/workflows/xp-demo.yml`). The runner starts self-hosted Flagsmith with the quickstart compose file, runs the same gzip comparison on two runners with different byte budgets, and shows both blocked and successful rollouts in the job summaries.
+The [xp demo workflow](.github/workflows/xp-demo.yml) is configured to start self-hosted Flagsmith and use two byte budgets to exercise blocked and successful rollouts. GitHub billing blocked the hosted run for this repository. The local quickstart above is the verified path.
 
 ## An experiment can decide how an agent uses Flagsmith
 
