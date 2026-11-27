@@ -75,7 +75,7 @@ export async function connect({ flag, values, command, admin, initialize, output
     output.write('\nIn CircleCI, set XP_ENV_KEY from envKey in ' + file + '. Add this to the existing job steps:\n\n' +
       '      - run:\n          name: ' + JSON.stringify('xp: ' + flag) +
       '\n          environment:\n            XP_API_URL: ' + JSON.stringify(url) +
-      '\n          command: ' + JSON.stringify(run) + '\n');
+      '\n            XP_TIMEOUT_MS: "5000"\n          command: ' + JSON.stringify(run) + '\n');
     return 0;
   } finally { rl?.close(); }
 }
