@@ -7,7 +7,7 @@ import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs
 import { createInterface } from 'node:readline/promises';
 import { Writable } from 'node:stream';
 
-const packageUrl = 'git+https://github.com/rajj28/xp.git#fbeb96353e35b63480b7aa24d2dbb4e9a2c5a187';
+const packageUrl = 'https://codeload.github.com/rajj28/xp/tar.gz/fbeb96353e35b63480b7aa24d2dbb4e9a2c5a187';
 const shellArg = arg => /^[\w./:@=,+-]+$/.test(arg) ? arg : "'" + arg.replaceAll("'", "'\"'\"'") + "'";
 
 function apiBase(input) {
