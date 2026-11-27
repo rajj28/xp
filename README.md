@@ -54,7 +54,7 @@ On a fresh install, setup took 101 s (most of it database migrations). The demo 
 
 ```yaml
 # Every CI run is one sample: the test step gets the pool Flagsmith assigns.
-- uses: <owner>/xp@main
+- uses: rajj28/xp@main
   with:
     flag: vitest_pool
     run: npx vitest run {{args}}
@@ -63,7 +63,7 @@ On a fresh install, setup took 101 s (most of it database migrations). The demo 
     environment-key: ${{ secrets.FLAGSMITH_ENV_KEY }}
 
 # Nightly: read the verdict into the job summary.
-- uses: <owner>/xp@main
+- uses: rajj28/xp@main
   with:
     command: results
     flag: vitest_pool
