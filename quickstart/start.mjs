@@ -1,4 +1,3 @@
-
 /* One-command demo against an isolated local Flagsmith stack. */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -63,8 +62,9 @@ async function main() {
 
   if (!existsSync(join(root, 'node_modules', '@flagsmith', 'flagsmith', 'package.json'))) {
     console.log('\n[1/3] Install xp dependencies');
-    if (process.platform === 'win32') run('cmd.exe', ['/d', '/c', 'npm install --no-audit --no-fund']);
-    else run('npm', ['install', '--no-audit', '--no-fund']);
+    const install = ['install', '--package-lock=false', '--no-audit', '--no-fund'];
+    if (process.platform === 'win32') run('cmd.exe', ['/d', '/c', 'npm', ...install]);
+    else run('npm', install);
   }
   const dashboard = 'http://127.0.0.1:' + env.XP_QS_PORT;
   console.log('\n[2/3] Start self-hosted Flagsmith at ' + dashboard);
