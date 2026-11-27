@@ -90,7 +90,7 @@ xp is the plumbing: a flag picks a variant, the command runs with it, Flagsmith 
 Node 20 or newer.
 
 ```sh
-git clone <this repo> && cd <repo> && npm install
+git clone https://github.com/rajj28/xp.git && cd xp && npm install
 npm link        # puts `xp` on your PATH, or run `node bin/xp.mjs`
 npm test
 ```
