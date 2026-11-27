@@ -34,13 +34,13 @@ jobs:
         with:
           command: ab
           flag: gzip_level
-          args: --vars level=6,1 --runs 120 --jobs 4 --metric bytes=bytes=(\d+) --guardrail bytes:max=${{ matrix.limit }} --ship
-          run: node quickstart/work.mjs {{level}}
+          args: --vars level=6,1 --runs 120 --jobs 1 --metric bytes=bytes=(\d+) --metric compression_us=compression_us=(\d+) --primary compression_us --guardrail bytes:max=${{ matrix.limit }} --ship
+          run: node quickstart/work.mjs {{level|6}}
       - name: Verify what the same flag serves next
         env:
           EXPECT_SHIPPED: '${{ matrix.shipped }}'
         run: |
-          node bin/xp.mjs run gzip_level --repeat 6 --log-json post-run.jsonl -- node quickstart/work.mjs '{{level}}'
+          node bin/xp.mjs run gzip_level --repeat 6 --log-json post-run.jsonl -- node quickstart/work.mjs '{{level|6}}'
           node --input-type=module <<'JS'
           import { appendFileSync, readFileSync } from 'node:fs';
           import assert from 'node:assert/strict';

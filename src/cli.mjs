@@ -1034,7 +1034,7 @@ async function abCommand(args, deps) {
     metric: metricId, metric_name: name, expected_direction: expectedDirection,
   }));
   const { code, recommendation, rolloutBlocked } = await showResults(adminClient, experimentId, {
-    wait: true, primary: values.primary, experimentMetrics, guardrails, minSamples: Math.max(50, minPerArm),
+    wait: true, flag, primary: values.primary, experimentMetrics, guardrails, minSamples: Math.max(50, minPerArm),
   }, deps);
   if (code !== 0) return code;
   if (rolloutBlocked) {
