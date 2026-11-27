@@ -4,6 +4,8 @@
 
 Built for Toggle Wars Track 3 (WeMakeDevs x Flagsmith). Verdict on our own pre-registered rule: **KEEP** (see [MEMO.md](MEMO.md)).
 
+**Demo video (2:22):** [xp-demo.mp4](https://github.com/rajj28/xp/releases/download/v1.0.0/xp-demo.mp4), a real Windows cmd recording against self-hosted Flagsmith, narrated. Waits are sped up and labelled; every number is a real Flagsmith result.
+
 ## Track 03 at a glance
 
 | Judges look for | Where it is in xp |
