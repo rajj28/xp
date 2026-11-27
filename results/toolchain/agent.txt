@@ -1,0 +1,5 @@
+Serving agent tool via Flagsmith policy: mcp
+qwen3.5:9b: What is the configured state of xp_toolchain_fixture in Development?
+Model requested: read_flagsmith_flag(xp_toolchain_fixture)
+Official tool returned: {"enabled":true,"value":"build-cache-v2"}
+Agent answer verified: {"enabled":true,"value":"build-cache-v2"}

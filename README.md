@@ -90,6 +90,10 @@ Inputs: `command` (`run`, `ab`, `results`, `init`, `ship`), `flag`, `run` (the s
 
 Try it with nothing to set up: fork this repo and run the **xp demo** workflow (`.github/workflows/xp-demo.yml`). The runner starts self-hosted Flagsmith with the quickstart compose file, runs the same gzip comparison on two runners with different byte budgets, and shows both blocked and successful rollouts in the job summaries.
 
+## An experiment can decide how an agent uses Flagsmith
+
+xp assigned the official CLI or official MCP server to 132 real three-read tasks on self-hosted Flagsmith. Every task produced the expected flag value. MCP used 49.98% less time for this workload, cleared the correctness floor and was shipped through the same flag. Six follow-up tasks confirmed the rollout. See [the recipe](exp/toolchain/README.md) and [observed results](results/toolchain/README.md).
+
 ## What you can build on xp
 
 xp is the plumbing: a flag picks a variant, the command runs with it, Flagsmith decides. These are the shapes we ran for real (raw data in `results/`):
