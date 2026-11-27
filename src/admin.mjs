@@ -120,7 +120,28 @@ export function createAdmin({
     return payload;
   }
 
+  async function list(path) {
+    const base = new URL(baseUrl);
+    const items = [];
+    const visited = new Set();
+    let next = new URL(path, base);
+    while (next) {
+      if (next.origin !== base.origin || !next.pathname.startsWith(base.pathname) || visited.has(next.href)) {
+        throw new AdminError(0, 'Invalid Flagsmith pagination URL');
+      }
+      visited.add(next.href);
+      const page = await request('GET', next.href);
+      if (Array.isArray(page)) return items.concat(page);
+      if (!Array.isArray(page?.results)) throw new AdminError(0, 'Invalid Flagsmith list response');
+      items.push(...page.results);
+      next = page.next ? new URL(page.next, next) : null;
+    }
+    return items;
+  }
+
   return {
+    listProjects: () => list('projects/'),
+    listEnvironments: id => list('projects/' + encodeURIComponent(id) + '/environments/'),
     /**
      * @param {{ name: string, initialValue: unknown, description?: string }} options
      */

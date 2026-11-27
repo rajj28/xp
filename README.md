@@ -50,6 +50,18 @@ node quickstart/demo.mjs     # one xp ab command: gzip level 6 vs 1, 120+ real r
 
 On a fresh install, setup took 101 s (most of it database migrations). The demo took 22 s on our laptop: 100 planned runs split 56/44, so xp topped up 14 more runs until every arm had the 50 Flagsmith needs, then Flagsmith said level 1 cut wall time by 12.68%, 95% CI [-16.44%, -8.93%], 100% chance to win (n = 63 / 51), and xp shipped it. The `bytes` metric shows the cost: output about 4% larger. Your numbers will vary by machine. After setup, `xp` reads `./xp.config.json`, so no env vars are needed. Port 8000 taken? Set `XP_QS_PORT` and pass `--url` to setup. Start over with `docker compose -f quickstart/docker-compose.yml down -v`, then delete `xp.config.json`.
 
+## Connect your team's Flagsmith
+
+Install xp with the repo's install steps, then run this from the root of the team project:
+
+```sh
+xp connect ci_tests --vars workers=1,4 -- node --test '--test-concurrency={{workers|1}}'
+```
+
+Enter the Flagsmith URL and a project-capable admin key, then select a project and environment by name. xp saves a local Git-ignored configuration, creates and starts the experiment, and prints a CircleCI step with your command. Copy the environment SDK key to the CI project's `XP_ENV_KEY` secret. The generated test step uses only that key. Use `xp results ci_tests --wait` and `xp ship` locally once enough measurements arrive.
+
+The [CircleCI demo](.circleci/config.yml) runs real xp tests against self-hosted Flagsmith on a hosted runner. A success guardrail applies before any automatic rollout, and the follow-up run records the assignment.
+
 ## In CI: the GitHub Action
 
 `action.yml` makes any CI step an experiment arm on your self-hosted Flagsmith. In GitHub Actions, `xp results` (and `xp ab`) also write Flagsmith's verdict to the job summary.

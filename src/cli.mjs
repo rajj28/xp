@@ -99,6 +99,8 @@ export async function main(argv, deps = null) {
     switch (command) {
       case 'run':
         return await runCommand(commandArgs, d);
+      case 'connect':
+        return await connectCommand(commandArgs, d);
       case 'init':
         return await initCommand(commandArgs, d);
       case 'results':
@@ -130,6 +132,9 @@ function printUsage(stderr) {
   stderr.write(`Usage: xp <command> [options]
 
 Commands:
+  xp connect <flag> --vars NAME=A,B [--url URL] [--project NAME] [--environment NAME] -- <command...>
+    Connect to Flagsmith, create an experiment, and print a CircleCI step.
+
   xp run <flag> [--repeat N] [--jobs J] [options] -- <command...>
     Run a command as a Flagsmith experiment.
 
@@ -558,6 +563,22 @@ function expandVars(initValues) {
     control: documents[0],
     variant: documents.slice(1).map((document, index) => `${keys[index + 1]}=${document}`),
   };
+}
+
+async function connectCommand(args, deps) {
+  const { flag, command, options } = splitCommandArgs(args, 'connect');
+  const { values } = parseArgs({ args: options, options: {
+    vars: { type: 'string' }, url: { type: 'string' },
+    project: { type: 'string' }, environment: { type: 'string' },
+  }});
+  if (!values.vars) throw new UsageError('connect: --vars NAME=A,B is required');
+  expandVars({ vars: values.vars });
+  const { connect } = await import('./connect.mjs');
+  return connect({ flag, values, command, admin: deps.admin, output: deps.stdout,
+    initialize: async cfg => initCommand([flag, '--vars', values.vars, '--start'], {
+      ...deps, config: { ...deps.config, loadConfig: () => cfg },
+    }),
+  });
 }
 
 async function initCommand(args, deps) {
