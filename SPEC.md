@@ -221,7 +221,7 @@ Calls `completeExperiment`, then prints which value every unit now gets.
 
 **5. `xp ab`**
 ```
-xp ab <flag> (--vars NAME=A,B[,C...] | --control JSON --variant KEY=JSON [--variant ...]) [--runs N] [--jobs J] [--min-per-arm M] [--max-runs C] [--metric NAME=REGEX[:up|:down]]... [--primary NAME] [--hypothesis TEXT] [--ship] -- <command...>
+xp ab <flag> (--vars NAME=A,B[,C...] | --control JSON --variant KEY=JSON [--variant ...]) [--runs N] [--jobs J] [--min-per-arm M] [--max-runs C] [--metric NAME=REGEX[:up|:down]]... [--primary NAME] [--guardrail NAME:min=VALUE|NAME:max=VALUE]... [--hypothesis TEXT] [--ship] -- <command...>
 ```
 - Create and start an experiment as with `xp init --start`. `--hypothesis` defaults to `<flag>: does the variant beat control?`.
 - Each `--metric` supplies the capture regex and creates a `NAME:mean:DIR` metric. Only a trailing `:up` or `:down` specifies direction. The default is `down`.
@@ -230,6 +230,7 @@ xp ab <flag> (--vars NAME=A,B[,C...] | --control JSON --variant KEY=JSON [--vari
 - If an arm falls short, run another batch with the same `--jobs`. Multiply the largest shortfall by the number of arms, add 10 percent, and round up. Limit the batch to the remaining `--max-runs` budget (default three times `--runs`). Both new options take positive integers, and `--max-runs` must be at least `--runs`. All attempts count toward the cap.
 - Before each top-up batch, print the arm with the largest shortfall, its eligible run count, and the batch size on stderr. If the cap is reached with an arm still below the minimum, warn on stderr and continue to results.
 - Validate `--primary NAME` against the built-in and custom metric names before setup. Wait for fresh results as with `xp results --wait`, passing along `--primary`, and print the normal tables. On `ship KEY`, `--ship` rolls out that key as with `xp ship` and prints the rollout. Without `--ship`, print `xp ship <flag> <key>`. On `keep control`, say no variant won and nothing was shipped.
+- Repeatable `--guardrail` bounds apply to the recommended candidate's observed metric mean. Validate names and finite limits before setup. Block automatic rollout when any mean misses its bound, or fewer candidate measurements exist than the candidate's `duration_ms` count or the minimum sample requirement (50 or `--min-per-arm`, whichever is higher). Leave the experiment running and report the block. Manual `xp ship` remains explicit.
 - Exit 0 when the pipeline completes, regardless of the recommendation or child exit codes. A CLI failure in setup, execution, results, or shipping exits non-zero.
 
 **6. Help and errors.** `xp help` or an unknown command prints usage and exits 2. Bad arguments also exit 2.

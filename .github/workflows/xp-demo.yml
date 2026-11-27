@@ -1,12 +1,24 @@
-# Fork the repo, open Actions, run "xp demo". The runner starts self-hosted Flagsmith (official images,
-# Experimentation on), xp runs one real experiment against it, and Flagsmith's verdict lands in the job summary.
+# Each runner starts its own self-hosted Flagsmith and tests a different output-size budget.
 name: xp demo (self-hosted Flagsmith in CI)
 on:
   workflow_dispatch:
+permissions:
+  contents: read
 jobs:
   experiment:
+    name: ${{ matrix.label }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: Tight byte budget - block rollout
+            limit: 1950000
+            shipped: false
+          - label: Larger byte budget - ship winner
+            limit: 2050000
+            shipped: true
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -15,19 +27,34 @@ jobs:
       - run: npm install --no-audit --no-fund
       - name: Start self-hosted Flagsmith
         run: docker compose -f quickstart/docker-compose.yml up -d
-      - name: Create the project and keys (writes xp.config.json)
+      - name: Create the project and keys
         run: node quickstart/setup.mjs
-      - name: "One experiment: is gzip level 1 faster than level 6 here?"
+      - name: Compare gzip levels and enforce the byte budget
         uses: ./
         with:
           command: ab
           flag: gzip_level
-          args: --vars level=6,1 --runs 120 --jobs 4 --metric bytes=bytes=(\d+) --ship
+          args: --vars level=6,1 --runs 120 --jobs 4 --metric bytes=bytes=(\d+) --guardrail bytes:max=${{ matrix.limit }} --ship
           run: node quickstart/work.mjs {{level}}
-      - name: After the ship, Flagsmith serves the winner to every run
-        uses: ./
-        with:
-          command: run
-          flag: gzip_level
-          args: --repeat 4
-          run: node quickstart/work.mjs {{level}}
+      - name: Verify what the same flag serves next
+        env:
+          EXPECT_SHIPPED: '${{ matrix.shipped }}'
+        run: |
+          node bin/xp.mjs run gzip_level --repeat 6 --log-json post-run.jsonl -- node quickstart/work.mjs '{{level}}'
+          node --input-type=module <<'JS'
+          import { appendFileSync, readFileSync } from 'node:fs';
+          import assert from 'node:assert/strict';
+          const rows = readFileSync('post-run.jsonl', 'utf8').trim().split('\n').map(JSON.parse);
+          const shipped = process.env.EXPECT_SHIPPED === 'true';
+          assert.equal(rows.length, 6);
+          assert(rows.every(row => !row.failOpen && row.exitCode === 0));
+          assert(rows.every(row => shipped
+            ? row.variant === 'level_1' && row.inExperiment === false
+            : row.inExperiment === true));
+          const proof = shipped
+            ? '6/6 follow-up runs received level_1 outside the experiment.'
+            : '6/6 follow-up runs were still in the running experiment.';
+          console.log(proof);
+          appendFileSync(process.env.GITHUB_STEP_SUMMARY, '### Rollout verification\n\n' + proof + '\n');
+          JS
+

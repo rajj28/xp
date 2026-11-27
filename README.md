@@ -76,7 +76,7 @@ On a fresh install, setup took 101 s (most of it database migrations). The demo 
 
 Inputs: `command` (`run`, `ab`, `results`, `init`, `ship`), `flag`, `run` (the shell command; `{{name}}` placeholders come from the variant), `args` (extra xp options, split on spaces), and `api-url`, `environment-key`, `master-key`, `project-id` (or an `xp.config.json` in the workspace). Keys go in secrets; xp removes them from the environment of the command it runs.
 
-Try it with nothing to set up: fork this repo and run the **xp demo** workflow (`.github/workflows/xp-demo.yml`). The runner starts self-hosted Flagsmith with the quickstart compose file, runs the gzip experiment as one `xp ab`, ships the winner, and puts Flagsmith's verdict in the job summary.
+Try it with nothing to set up: fork this repo and run the **xp demo** workflow (`.github/workflows/xp-demo.yml`). The runner starts self-hosted Flagsmith with the quickstart compose file, runs the same gzip comparison on two runners with different byte budgets, and shows both blocked and successful rollouts in the job summaries.
 
 ## What you can build on xp
 
@@ -120,6 +120,8 @@ xp ab gzip --vars level=6,1 --runs 120 --jobs 4 --metric bytes='bytes=(\d+)' --s
 
 This starts an experiment comparing gzip levels 6 and 1, runs the workload 120 times with up to four jobs, and waits for results.
 If the random split leaves an arm under 50 runs, xp runs more until each arm has enough (`--min-per-arm`, capped by `--max-runs`). With `--ship`, xp rolls out the winner when Flagsmith's results recommend it.
+
+Add `--guardrail bytes:max=1950000` to cap mean output size, or use `--guardrail fix_rate:min=0.8` with a custom numeric metric that emits 0 or 1 on every run. Every configured bound must pass on the candidate's observed mean, with a measurement for each measured run and at least 50 samples (or your higher `--min-per-arm`). A failed or missing measurement check leaves the experiment running and explains the block in the terminal and GitHub job summary. The bounds apply to automatic rollout in `xp ab` and can be previewed without `--ship`.
 
 ```sh
 # 1. Create the flag and experiment. Each variant is a document with env, args, vars and/or files.

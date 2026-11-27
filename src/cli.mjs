@@ -146,6 +146,7 @@ Commands:
   xp ab <flag> (--vars NAME=A,B | --control JSON --variant KEY=JSON [...]) [options] -- <command...>
     Create and start an experiment, run the command, and wait for results.
     Options: --runs N, --jobs J, --metric NAME=REGEX[:up|:down], --primary NAME, --hypothesis TEXT, --ship
+    --guardrail NAME:min=VALUE or NAME:max=VALUE checks the candidate before rollout
     --min-per-arm N  Successful runs without fallback required per arm (default 50).
     --max-runs N     Cap on total attempts (default 3 times --runs).
     xp ab gzip --vars level=6,1 --runs 120 --jobs 4 --metric bytes='bytes=(\\d+)' --ship -- node quickstart/work.mjs {{level}}
@@ -207,6 +208,37 @@ function validatePrimary(primary, metricNames, action) {
   if (primary !== undefined && !metricNames.includes(primary)) {
     throw new UsageError(`${action}: unknown --primary '${primary}'. Available metrics: ${metricNames.join(', ') || '(none)'}`);
   }
+}
+
+function parseGuardrails(entries, metricNames) {
+  return (entries ?? []).map(entry => {
+    const match = /^([^:=]+):(min|max)=(-?(?:\d+(?:\.\d+)?|\.\d+))$/.exec(entry);
+    if (!match || !Number.isFinite(Number(match[3]))) {
+      throw new UsageError('ab: --guardrail expects NAME:min=VALUE or NAME:max=VALUE');
+    }
+    const [, name, bound, limit] = match;
+    if (!metricNames.includes(name)) throw new UsageError(`ab: unknown --guardrail metric '${name}'`);
+    return { name, bound, limit: Number(limit) };
+  });
+}
+
+function checkGuardrails(results, definitions, guardrails, key, minSamples) {
+  const metrics = results?.results?.payload?.metrics ?? [];
+  const arm = name => metrics.find(metric =>
+    metric.metric_id === definitions.find(definition => definition.metric_name === name)?.metric
+  )?.variants?.[key];
+  const runCount = arm('duration_ms')?.n;
+  const required = Math.max(minSamples, Number.isSafeInteger(runCount) ? runCount : 0);
+  return guardrails.map(({ name, bound, limit }) => {
+    const data = arm(name);
+    const rule = `${name} ${bound === 'min' ? '>=' : '<='} ${limit}`;
+    if (!Number.isSafeInteger(runCount) || !Number.isSafeInteger(data?.n) || data.n < required || !Number.isFinite(data.sum)) {
+      return { pass: false, detail: `${rule}: insufficient measurements (need ${required})` };
+    }
+    const mean = data.sum / data.n;
+    const pass = bound === 'min' ? mean >= limit : mean <= limit;
+    return { pass, detail: `${rule}: observed mean ${mean.toPrecision(8)} (n=${data.n})` };
+  });
 }
 
 async function runCommand(args, deps) {
@@ -823,7 +855,7 @@ function resultsAreFresh(response) {
   return fraction(asOf) >= fraction(requestedAt);
 }
 
-async function showResults(adminClient, id, { refresh, json, wait, timeoutMs = 180_000, primary, experimentMetrics, markdown, flag }, deps) {
+async function showResults(adminClient, id, { refresh, json, wait, timeoutMs = 180_000, primary, experimentMetrics, markdown, flag, guardrails = [], minSamples = 50 }, deps) {
   const { stdout, stderr, now = Date.now, sleep: delay = sleep, env = process.env } = deps;
   if (refresh || wait) await adminClient.refreshResults(id);
 
@@ -843,19 +875,30 @@ async function showResults(adminClient, id, { refresh, json, wait, timeoutMs = 1
   }
 
   const style = styler(stdout, env);
-  const md = () => renderMarkdown(results, { flag, primary, experimentMetrics });
   const { table, recommendation, verdict } = json
     ? { table: formatResultsJson(results) }
     : renderResults(results, { primary, experimentMetrics, style });
+  const candidate = recommendation?.startsWith('ship ') ? recommendation.slice(5) : null;
+  const checks = candidate && !timedOut && guardrails.length
+    ? checkGuardrails(results, experimentMetrics, guardrails, candidate, minSamples) : [];
+  const rolloutBlocked = checks.some(check => !check.pass);
+  const guardrailText = checks.map(({ pass, detail }) =>
+    `Rollout guardrail ${pass ? 'PASS' : 'BLOCK'} ? ${candidate} ? ${detail}`);
+  const md = () => [
+    ...guardrailText.map(line => `**${line}**`),
+    ...(rolloutBlocked ? ['**Rollout blocked. Experiment remains running.**', 'Primary-metric recommendation below.'] : []),
+    renderMarkdown(results, { flag, primary, experimentMetrics }),
+  ].join('\n\n');
   if (markdown) stdout.write(md());
   else stdout.write(table + '\n');
   if (!json && !markdown && style.on && verdict) stdout.write(`\n${formatVerdict(verdict, style)}\n\n`);
+  if (!markdown && guardrailText.length) stdout.write(guardrailText.join('\n') + '\n');
   // In GitHub Actions the verdict also goes to the job summary page.
   if (!json && env.GITHUB_STEP_SUMMARY) {
     try { appendFileSync(env.GITHUB_STEP_SUMMARY, md() + '\n'); } catch (error) { stderr.write(`[xp] results: could not write the job summary: ${error.message}\n`); }
   }
   if (timedOut) stderr.write(`[xp] results: timed out after ${timeoutMs / 1000}s waiting for refresh\n`);
-  return { code: timedOut ? 1 : 0, recommendation };
+  return { code: timedOut ? 1 : 0, recommendation, rolloutBlocked };
 }
 
 /**
@@ -931,6 +974,7 @@ async function abCommand(args, deps) {
       'max-runs': { type: 'string' },
       primary: { type: 'string' },
       ship: { type: 'boolean' },
+      guardrail: { type: 'string', multiple: true },
     },
   });
   const count = positiveInteger(values.runs ?? '120', '--runs');
@@ -939,7 +983,9 @@ async function abCommand(args, deps) {
   const maxRuns = positiveInteger(values['max-runs'] ?? count * 3, '--max-runs');
   if (maxRuns < count) throw new UsageError('--max-runs must be at least --runs');
   const { metricRules, initMetrics } = parseMetricRules(values.metric, 'ab');
-  validatePrimary(values.primary, ['duration_ms', 'success', ...metricRules.map(rule => rule.name)], 'ab');
+  const metricNames = ['duration_ms', 'success', ...metricRules.map(rule => rule.name)];
+  validatePrimary(values.primary, metricNames, 'ab');
+  const guardrails = parseGuardrails(values.guardrail, metricNames);
   const created = await initExperiment(flag, {
     ...values,
     metric: initMetrics,
@@ -987,10 +1033,14 @@ async function abCommand(args, deps) {
   const experimentMetrics = metricIds.map(({ metricId, name, expectedDirection }) => ({
     metric: metricId, metric_name: name, expected_direction: expectedDirection,
   }));
-  const { code, recommendation } = await showResults(adminClient, experimentId, {
-    wait: true, primary: values.primary, experimentMetrics,
+  const { code, recommendation, rolloutBlocked } = await showResults(adminClient, experimentId, {
+    wait: true, primary: values.primary, experimentMetrics, guardrails, minSamples: Math.max(50, minPerArm),
   }, deps);
   if (code !== 0) return code;
+  if (rolloutBlocked) {
+    stdout.write('Rollout blocked. Experiment remains running.\n');
+    return 0;
+  }
   if (recommendation?.startsWith('ship ')) {
     const key = recommendation.slice('ship '.length);
     if (values.ship) return shipExperiment(adminClient, experimentId, key, variantOptions, stdout);

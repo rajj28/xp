@@ -952,6 +952,35 @@ function experimentResults(key, srmPValue = 0.5) {
 }
 
 describe('CLI - xp ab', () => {
+  for (const [bound, n, sum, blocked] of [
+    ['max=100', 60, 6000, false],
+    ['max=99', 60, 6000, true],
+    ['min=0.8', 60, 36, true],
+    ['min=0.8', 60, 51, false],
+    ['min=0.8', 59, 59, true],
+  ]) {
+    test(`--guardrail checks ${bound} with n=${n} and sum=${sum}`, async () => {
+      const { deps, fakeAdmin, logs } = createFakes();
+      const client = fakeAdmin.createAdmin();
+      fakeAdmin.createAdmin = () => client;
+      const response = experimentResults('level_1');
+      response.results.payload.metrics.push({ metric_id: 32, variants: { level_1: { n, sum } } });
+      client.getResults = async () => response;
+      const code = await main([
+        'ab', 'gzip', '--vars', 'level=6,1', '--runs', '1', '--max-runs', '1',
+        '--metric', 'score=score=(\\d+):up', '--guardrail', `score:${bound}`, '--ship', '--', 'echo', 'score=9',
+      ], deps);
+      assert.equal(code, 0, logs.stderr);
+      assert.match(logs.stdout, blocked ? /guardrail BLOCK/ : /guardrail PASS/);
+      if (blocked) {
+        assert.equal(fakeAdmin._getCompleted(), null);
+        assert.match(logs.stdout, /Experiment remains running/);
+      } else {
+        assert.deepEqual(fakeAdmin._getCompleted(), { decision: 'ship', variant: 'level_1' });
+      }
+    });
+  }
+
   test('--ship uses the selected custom primary metric', async () => {
     const { deps, fakeAdmin, logs } = createFakes();
     const client = fakeAdmin.createAdmin();
