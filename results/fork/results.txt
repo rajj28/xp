@@ -1,0 +1,11 @@
+Variant        n      mean     lift      CI (95%)       chance_to_win
+───────────────────────────────────────────────────────────────────────────
+fresh               58  138245.54    43.57%     [7.04%, 80.09%]           0.97%
+control             65  96294.11     0.00%                   -               -
+
+Statistics:
+  winner: fresh
+  significant: yes
+  p-value: -
+  recommendation: keep control
+

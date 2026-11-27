@@ -1,34 +1,48 @@
 /**
- * src/cli.mjs - Main CLI logic
- * @module cli
+ * CLI parsing and experiment workflows, exported as main(argv, deps).
+ * SPEC 4.7.
  */
 
 import { parseArgs } from 'node:util';
+import { fork } from 'node:child_process';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
 import { loadConfig, getMaskedConfig } from './config.mjs';
-import { formatResults, formatResultsJson } from './format.mjs';
+import { renderResults, formatResultsJson, formatVerdict, renderMarkdown } from './format.mjs';
+import { styler, bar } from './style.mjs';
+import { appendFileSync } from 'node:fs';
+
+class UsageError extends Error {}
+
+const experimentOptions = {
+  control: { type: 'string' },
+  variant: { type: 'string', multiple: true },
+  vars: { type: 'string' },
+  metric: { type: 'string', multiple: true },
+  hypothesis: { type: 'string' },
+};
 
 /**
  * Default dependencies - loaded lazily so xp help stays fast
  * @returns {Object}
  */
 async function getDefaultDeps() {
-  const [units, variant, runner, flagsmith, admin] = await Promise.all([
+  const [units, variant, flagsmith, admin] = await Promise.all([
     import('./units.mjs'),
     import('./variant.mjs'),
-    import('./runner.mjs'),
     import('./flagsmith.mjs'),
     import('./admin.mjs'),
   ]);
   return {
     units: units.default || units,
     variant: variant.default || variant,
-    runner: runner.default || runner,
     flagsmith: flagsmith.default || flagsmith,
     admin: admin.default || admin,
     config: { loadConfig, getMaskedConfig },
     stdout: process.stdout,
     stderr: process.stderr,
     now: () => Date.now(),
+    sleep,
   };
 }
 
@@ -40,7 +54,7 @@ async function getDefaultDeps() {
  */
 export async function main(argv, deps = null) {
   const d = deps || await getDefaultDeps();
-  const { units, variant, runner, flagsmith, admin, config, stdout, stderr, now } = d;
+  const { stdout, stderr } = d;
 
   // First pass: find the command (first positional that's not a global option)
   // Global options are --help/-h, --version/-v
@@ -91,6 +105,8 @@ export async function main(argv, deps = null) {
         return await resultsCommand(commandArgs, d);
       case 'ship':
         return await shipCommand(commandArgs, d);
+      case 'ab':
+        return await abCommand(commandArgs, d);
       case 'help':
         printUsage(stderr);
         return 2;
@@ -105,8 +121,8 @@ export async function main(argv, deps = null) {
     } else {
       stderr.write(`[xp] ${String(error)}\n`);
     }
-    // parseArgs rejections are bad arguments: exit 2 (SPEC 4.7, item 5).
-    return typeof error?.code === 'string' && error.code.startsWith('ERR_PARSE_ARGS') ? 2 : 1;
+    const parseError = typeof error?.code === 'string' && error.code.startsWith('ERR_PARSE_ARGS');
+    return error instanceof UsageError || parseError ? 2 : 1;
   }
 }
 
@@ -114,17 +130,25 @@ function printUsage(stderr) {
   stderr.write(`Usage: xp <command> [options]
 
 Commands:
-  xp run <flag> [options] -- <command...>
+  xp run <flag> [--repeat N] [--jobs J] [options] -- <command...>
     Run a command as a Flagsmith experiment.
 
-  xp init <flag> --control JSON --variant KEY=JSON [...] [options]
+  xp init <flag> (--vars NAME=A,B | --control JSON --variant KEY=JSON [...]) [options]
     Create a multivariate flag and experiment in Flagsmith.
 
-  xp results <flag> [--refresh] [--json]
+  xp results <flag> [--refresh] [--wait [--wait-timeout S]] [--primary NAME] [--json]
     Show experiment results.
+    --primary NAME  Metric used to decide the winner (default duration_ms).
 
   xp ship <flag> <variantKey|control>
     Complete an experiment and roll out a variant.
+
+  xp ab <flag> (--vars NAME=A,B | --control JSON --variant KEY=JSON [...]) [options] -- <command...>
+    Create and start an experiment, run the command, and wait for results.
+    Options: --runs N, --jobs J, --metric NAME=REGEX[:up|:down], --primary NAME, --hypothesis TEXT, --ship
+    --min-per-arm N  Successful runs without fallback required per arm (default 50).
+    --max-runs N     Cap on total attempts (default 3 times --runs).
+    xp ab gzip --vars level=6,1 --runs 120 --jobs 4 --metric bytes='bytes=(\\d+)' --ship -- node quickstart/work.mjs {{level}}
 
   xp help
     Show this help.
@@ -133,69 +157,162 @@ Run 'xp <command> --help' for command-specific options.
 `);
 }
 
-/**
- * xp run command
- */
-async function runCommand(args, deps) {
-  const { units, variant, runner, flagsmith, config, stdout, stderr, now } = deps;
-
-  // Find the -- separator
+function splitCommandArgs(args, action) {
   const separatorIndex = args.indexOf('--');
   if (separatorIndex === -1) {
-    stderr.write('[xp] run: missing -- separator before command\n');
-    return 2;
+    throw new UsageError(`${action}: missing -- separator before command`);
   }
-
-  const flagArgs = args.slice(0, separatorIndex);
+  const [flag, ...options] = args.slice(0, separatorIndex);
   const command = args.slice(separatorIndex + 1);
-
   if (command.length === 0) {
-    stderr.write('[xp] run: no command provided\n');
-    return 2;
+    throw new UsageError(`${action}: no command provided`);
   }
-
-  if (flagArgs.length < 1) {
-    stderr.write('[xp] run: missing <flag>\n');
-    return 2;
+  if (!flag || flag.startsWith('-')) {
+    throw new UsageError(`${action}: missing <flag>`);
   }
+  return { flag, command, options };
+}
 
-  const flag = flagArgs[0];
-
-  // Parse run-specific options
-  let runOptions;
-  try {
-    runOptions = parseRunOptions(flagArgs.slice(1));
-  } catch (e) {
-    stderr.write(`${e.message}\n`);
-    return 2;
+function positiveInteger(value, option) {
+  const number = Number(value);
+  if (!Number.isSafeInteger(number) || number < 1) {
+    throw new UsageError(`${option} must be a positive integer`);
   }
+  return number;
+}
 
-  // --metric and --trait are checked here, so a bad argument exits 2 before anything runs.
+function parseMetricRules(entries = [], action) {
   const metricRules = [];
-  for (const m of runOptions.metric || []) {
-    const eq = m.indexOf('='); // split at the first '=' only: regexes may contain '='
-    const name = eq > 0 ? m.slice(0, eq) : '';
-    const regex = eq > 0 ? m.slice(eq + 1) : '';
-    if (!name || !regex) {
-      stderr.write(`[xp] run: invalid metric format: ${m} (expected NAME=REGEX)\n`);
-      return 2;
+  const initMetrics = [];
+  for (const entry of entries) {
+    const eq = entry.indexOf('=');
+    const name = eq > 0 ? entry.slice(0, eq) : '';
+    const rawRegex = entry.slice(eq + 1);
+    const suffix = action === 'ab' ? /:(up|down)$/.exec(rawRegex) : null;
+    const regex = suffix ? rawRegex.slice(0, suffix.index) : rawRegex;
+    if (!name || !regex || (action === 'ab' && name.includes(':'))) {
+      throw new UsageError(`${action}: invalid metric format: ${entry} (expected NAME=REGEX)`);
     }
     try {
       metricRules.push({ name, regex: new RegExp(regex, 'm') });
     } catch (e) {
-      stderr.write(`[xp] run: invalid metric regex: ${regex} (${e.message})\n`);
-      return 2;
+      throw new UsageError(`${action}: invalid metric regex: ${regex} (${e.message})`);
     }
+    initMetrics.push(`${name}:mean:${suffix?.[1] ?? 'down'}`);
   }
+  return { metricRules, initMetrics };
+}
+
+function validatePrimary(primary, metricNames, action) {
+  if (primary !== undefined && !metricNames.includes(primary)) {
+    throw new UsageError(`${action}: unknown --primary '${primary}'. Available metrics: ${metricNames.join(', ') || '(none)'}`);
+  }
+}
+
+async function runCommand(args, deps) {
+  const { flag, command, options } = splitCommandArgs(args, 'run');
+  const runOptions = parseRunOptions(options);
+  const count = positiveInteger(runOptions.repeat ?? '1', '--repeat');
+  const jobs = positiveInteger(runOptions.jobs ?? '1', '--jobs');
+  if (count > 1 && ((runOptions.unit ?? 'run') !== 'run' || runOptions['unit-id'] !== undefined)) {
+    throw new UsageError('run: --repeat requires fresh run units because the same unit always gets the same variant');
+  }
+  if (jobs > 1 && runOptions['metrics-file'] !== undefined) {
+    throw new UsageError('run: --metrics-file cannot be used with --jobs > 1 because runs would share the file');
+  }
+
+  const { metricRules } = parseMetricRules(runOptions.metric, 'run');
   const userTraits = {};
   for (const t of runOptions.trait || []) {
     const eq = t.indexOf('=');
     if (eq < 1) {
-      stderr.write(`[xp] run: invalid trait: ${t} (expected KEY=VALUE)\n`);
-      return 2;
+      throw new UsageError(`run: invalid trait: ${t} (expected KEY=VALUE)`);
     }
     userTraits[t.slice(0, eq)] = t.slice(eq + 1);
   }
+  const { exitCode } = await runBatch({ flag, command, runOptions, metricRules, userTraits }, { count, jobs }, deps);
+  return exitCode;
+}
+
+async function runBatch(options, { count, jobs }, deps) {
+  const { stdout, stderr } = deps;
+  const runner = deps.runner ?? { runCommand: (await import('./runner.mjs')).runCommand, runQuietly };
+  const arms = new Map();
+  let failures = 0;
+  let failedOpen = 0;
+  function tally({ variantKey, exitCode, durationMs, failOpen }) {
+    const arm = arms.get(variantKey) ?? { n: 0, ok: 0, duration: 0, eligible: 0 };
+    arm.n++;
+    arm.ok += Number(exitCode === 0);
+    arm.duration += durationMs;
+    arm.eligible += Number(exitCode === 0 && !failOpen);
+    arms.set(variantKey, arm);
+    failures += Number(exitCode !== 0);
+    failedOpen += Number(failOpen);
+  }
+
+  if (count === 1 || options.runOptions['dry-run']) {
+    const result = await runSingle(options, runner.runCommand, deps);
+    if (!options.runOptions['dry-run']) tally(result);
+    return { exitCode: result.exitCode, arms };
+  }
+
+  const runQuiet = runner.runQuietly ?? runner.runCommand;
+  const active = new Set();
+  let overlayDone = Promise.resolve();
+  function execute(options) {
+    // File overlays must be restored before another child can use the same working tree.
+    const hasOverlay = options.files.length > 0;
+    const ready = hasOverlay ? Promise.all(active) : overlayDone;
+    const running = ready.then(() => runQuiet(options));
+    const done = running.then(() => active.delete(done), () => active.delete(done));
+    active.add(done);
+    if (hasOverlay) overlayDone = done;
+    return running;
+  }
+
+  const interval = Math.max(1, Math.floor(count / 10));
+  const style = styler(stderr, deps.env ?? process.env);
+  const live = style.on && Boolean(stderr.isTTY);
+  function progress() {
+    const perArm = [...arms].map(([key, arm]) => `${style.bold(key)} ${arm.n}`).join(style.dim(' · '));
+    const failed = failures ? style.red(`  ${failures} failed`) : '';
+    stderr.write(`\r\x1b[2K  ${style.green(bar(finished, count))} ${String(finished).padStart(String(count).length)}/${count}  ${perArm}${failed}`);
+  }
+  let started = 0;
+  let finished = 0;
+  let interrupted = false;
+  async function worker() {
+    while (!interrupted && started < count) {
+      started++;
+      let result;
+      try {
+        result = await runSingle(options, execute, deps);
+      } catch (error) {
+        interrupted = true;
+        throw error;
+      }
+      tally(result);
+      ++finished;
+      if (live) progress();
+      else if (finished % interval === 0) stderr.write(`xp: ${finished}/${count} runs finished\n`);
+    }
+  }
+  const workers = await Promise.allSettled(Array.from({ length: Math.min(count, jobs) }, worker));
+  if (live) stderr.write('\n');
+  const rejected = workers.find(worker => worker.status === 'rejected');
+  if (rejected) throw rejected.reason;
+
+  const out = styler(stdout, deps.env ?? process.env);
+  for (const [key, { n, ok, duration }] of arms) {
+    stdout.write(`${out.bold(key)}: n=${n} ok=${ok} mean duration_ms=${(duration / n).toFixed(1)}\n`);
+  }
+  stdout.write(`xp: ${count} runs, ${failures} non-zero exits, ${failedOpen} failed open\n`);
+  return { exitCode: failures === 0 ? 0 : 1, arms };
+}
+
+async function runSingle({ flag, command, runOptions, metricRules, userTraits }, execute, deps) {
+  const { units, variant, flagsmith, config, stdout, stderr, now } = deps;
 
   // Load config. `run` needs only XP_ENV_KEY; without it xp fails open (see evaluate below).
   const cfg = config.loadConfig();
@@ -294,7 +411,7 @@ async function runCommand(args, deps) {
     if (applied.files.length > 0) {
       stdout.write(`Files: ${applied.files.map(f => f.path).join(', ')}\n`);
     }
-    return 0;
+    return { exitCode: 0 };
   }
 
   // Record exposure BEFORE command if in experiment
@@ -303,7 +420,7 @@ async function runCommand(args, deps) {
   }
 
   // Run command
-  const runResult = await runner.runCommand({
+  const runResult = await execute({
     cmd: applied.cmd,
     env: { ...process.env, ...applied.env },
     cwd: process.cwd(),
@@ -360,7 +477,7 @@ async function runCommand(args, deps) {
     stderr.write(`[xp] ${w}\n`);
   }
 
-  return runResult.exitCode;
+  return { variantKey, exitCode: runResult.exitCode, durationMs: runResult.durationMs, failOpen: useEmptyVariant };
 }
 
 function parseRunOptions(args) {
@@ -368,6 +485,8 @@ function parseRunOptions(args) {
     args,
     options: {
       unit: { type: 'string' },
+      repeat: { type: 'string' },
+      jobs: { type: 'string' },
       'unit-id': { type: 'string' },
       metric: { type: 'string', multiple: true },
       'metrics-file': { type: 'string' },
@@ -380,46 +499,57 @@ function parseRunOptions(args) {
     strict: true,
   });
   if (positionals.length > 0) {
-    throw new Error(`[xp] run: unknown option: ${positionals[0]}`);
+    throw new UsageError(`run: unknown option: ${positionals[0]}`);
   }
   return values;
 }
 
-/**
- * xp init command
- */
-async function initCommand(args, deps) {
-  const { admin, config, stdout, stderr } = deps;
-
-  if (args.length < 1) {
-    stderr.write('[xp] init: missing <flag>\n');
-    return 2;
+function expandVars(initValues) {
+  if (initValues.vars === undefined) return initValues;
+  if (initValues.control !== undefined || initValues.variant !== undefined) {
+    throw new UsageError('--vars cannot be combined with --control or --variant');
   }
+  const separator = initValues.vars.indexOf('=');
+  const name = initValues.vars.slice(0, Math.max(0, separator));
+  if (!name) throw new UsageError('--vars requires a non-empty name in NAME=A,B');
 
-  const flag = args[0];
+  const values = initValues.vars.slice(separator + 1).split(',');
+  if (values.length < 2) throw new UsageError('--vars requires at least two values');
+  if (new Set(values).size !== values.length) throw new UsageError('--vars values must be unique');
 
-  // Parse init options
-  const { values: initValues, positionals } = parseArgs({
-    args: args.slice(1),
+  const keys = values.map(value => `${name}_${value}`.replace(/[^A-Za-z0-9_-]/gu, '_'));
+  if (new Set(keys).size !== keys.length) throw new UsageError('--vars sanitized keys must be unique');
+
+  const documents = values.map(value => JSON.stringify({ vars: { [name]: value } }));
+  return {
+    ...initValues,
+    control: documents[0],
+    variant: documents.slice(1).map((document, index) => `${keys[index + 1]}=${document}`),
+  };
+}
+
+async function initCommand(args, deps) {
+  const [flag, ...options] = args;
+  if (!flag || flag.startsWith('-')) throw new UsageError('init: missing <flag>');
+
+  const { values } = parseArgs({
+    args: options,
     options: {
-      control: { type: 'string' },
-      variant: { type: 'string', multiple: true },
-      metric: { type: 'string', multiple: true },
-      hypothesis: { type: 'string' },
+      ...experimentOptions,
       split: { type: 'string' },
       start: { type: 'boolean' },
     },
-    allowPositionals: false,
-    strict: true,
   });
+  const created = await initExperiment(flag, values, deps);
+  return typeof created === 'number' ? created : 0;
+}
 
-  if (positionals.length > 0) {
-    stderr.write(`[xp] init: unknown option: ${positionals[0]}\\n`);
-    return 2;
-  }
+async function initExperiment(flag, values, deps) {
+  const { admin, config, stdout, stderr } = deps;
+  const initValues = expandVars(values);
 
   if (!initValues.control) {
-    stderr.write('[xp] init: --control is required\\n');
+    stderr.write('[xp] init: --control is required\n');
     return 2;
   }
 
@@ -427,7 +557,7 @@ async function initCommand(args, deps) {
   try {
     JSON.parse(initValues.control);
   } catch {
-    stderr.write(`[xp] init: --control value must be valid JSON\\n`);
+    stderr.write('[xp] init: --control value must be valid JSON\n');
     return 2;
   }
 
@@ -445,7 +575,7 @@ async function initCommand(args, deps) {
   // Validate variants
   const variantEntries = initValues.variant || [];
   if (variantEntries.length === 0) {
-    stderr.write('[xp] init: at least one --variant is required\\n');
+    stderr.write('[xp] init: at least one --variant is required\n');
     return 2;
   }
   for (const v of variantEntries) {
@@ -618,10 +748,10 @@ async function initCommand(args, deps) {
     stdout.write(`  variant: ${opt.key} -> option ${opt.id}\n`);
   }
   for (const m of metricIds) {
-    stdout.write(`  metric: ${m.name} -> ${m.id}\n`);
+    stdout.write(`  metric: ${m.name} -> ${m.metricId}\n`);
   }
 
-  return 0;
+  return { adminClient, experimentId: experiment.id, variantOptions, metricIds };
 }
 
 /**
@@ -630,23 +760,26 @@ async function initCommand(args, deps) {
 async function resultsCommand(args, deps) {
   const { admin, config, stdout, stderr } = deps;
 
-  if (args.length < 1) {
-    stderr.write('[xp] results: missing <flag>\n');
-    return 2;
-  }
-
-  const flag = args[0];
+  const [flag, ...options] = args;
+  if (!flag || flag.startsWith('-')) throw new UsageError('results: missing <flag>');
 
   // Parse results options
   const { values } = parseArgs({
-    args: args.slice(1),
+    args: options,
     options: {
       refresh: { type: 'boolean' },
       json: { type: 'boolean' },
+      wait: { type: 'boolean' },
+      'wait-timeout': { type: 'string' },
+      primary: { type: 'string' },
+      markdown: { type: 'boolean' },
     },
-    allowPositionals: true,
-    strict: false,
   });
+  const timeout = values['wait-timeout'] ?? '180';
+  const timeoutMs = Number(timeout) * 1000;
+  if (!timeout.trim() || !Number.isFinite(timeoutMs) || timeoutMs < 0) {
+    throw new UsageError('--wait-timeout must be a non-negative number of seconds');
+  }
 
   const cfg = config.loadConfig();
   const missing = [];
@@ -672,22 +805,57 @@ async function resultsCommand(args, deps) {
     return 1;
   }
 
-  // Refresh if requested
-  if (values.refresh) {
-    await adminClient.refreshResults(experiment.id);
+  const experimentMetrics = experiment.metrics ?? undefined;
+  const metricNames = experimentMetrics?.map(metric => metric.metric_name ?? metric.name).filter(Boolean) ?? [];
+  validatePrimary(values.primary, metricNames, 'results');
+  const { code } = await showResults(adminClient, experiment.id, { ...values, timeoutMs, experimentMetrics, flag }, deps);
+  return code;
+}
+
+function resultsAreFresh(response) {
+  const { as_of: asOf, refresh_requested_at: requestedAt } = response?.results ?? {};
+  if (typeof asOf !== 'string' || typeof requestedAt !== 'string') return false;
+  const generated = Date.parse(asOf);
+  const requested = Date.parse(requestedAt);
+  if (generated !== requested) return generated > requested;
+  // Flagsmith sends microseconds, while Date.parse only keeps milliseconds.
+  const fraction = timestamp => (timestamp.match(/\.\d+/)?.[0] ?? '').replace(/0+$/, '');
+  return fraction(asOf) >= fraction(requestedAt);
+}
+
+async function showResults(adminClient, id, { refresh, json, wait, timeoutMs = 180_000, primary, experimentMetrics, markdown, flag }, deps) {
+  const { stdout, stderr, now = Date.now, sleep: delay = sleep, env = process.env } = deps;
+  if (refresh || wait) await adminClient.refreshResults(id);
+
+  const deadline = wait ? now() + timeoutMs : 0;
+  let results = await adminClient.getResults(id);
+  let timedOut = false;
+  if (wait) {
+    while (!resultsAreFresh(results)) {
+      const remaining = Math.max(0, deadline - now());
+      if (remaining > 0) await delay(Math.min(5000, remaining));
+      if (remaining < 5000 || now() > deadline) {
+        timedOut = true;
+        break;
+      }
+      results = await adminClient.getResults(id);
+    }
   }
 
-  // Get results
-  const results = await adminClient.getResults(experiment.id);
-
-  // Output
-  if (values.json) {
-    stdout.write(formatResultsJson(results) + '\n');
-  } else {
-    stdout.write(formatResults(results) + '\n');
+  const style = styler(stdout, env);
+  const md = () => renderMarkdown(results, { flag, primary, experimentMetrics });
+  const { table, recommendation, verdict } = json
+    ? { table: formatResultsJson(results) }
+    : renderResults(results, { primary, experimentMetrics, style });
+  if (markdown) stdout.write(md());
+  else stdout.write(table + '\n');
+  if (!json && !markdown && style.on && verdict) stdout.write(`\n${formatVerdict(verdict, style)}\n\n`);
+  // In GitHub Actions the verdict also goes to the job summary page.
+  if (!json && env.GITHUB_STEP_SUMMARY) {
+    try { appendFileSync(env.GITHUB_STEP_SUMMARY, md() + '\n'); } catch (error) { stderr.write(`[xp] results: could not write the job summary: ${error.message}\n`); }
   }
-
-  return 0;
+  if (timedOut) stderr.write(`[xp] results: timed out after ${timeoutMs / 1000}s waiting for refresh\n`);
+  return { code: timedOut ? 1 : 0, recommendation };
 }
 
 /**
@@ -728,13 +896,12 @@ async function shipCommand(args, deps) {
     return 1;
   }
 
-  // Complete experiment
-  const decision = variantKey === 'control' ? 'keep_control' : 'ship';
-  await adminClient.completeExperiment(experiment.id, { decision, variant: variantKey });
+  return shipExperiment(adminClient, experiment.id, variantKey, experiment.feature.multivariate_options || [], stdout);
+}
 
-  // Get the feature to show what value each unit gets now
-  const feature = experiment.feature;
-  const options = feature.multivariate_options || [];
+async function shipExperiment(adminClient, id, variantKey, options, stdout) {
+  const decision = variantKey === 'control' ? 'keep_control' : 'ship';
+  await adminClient.completeExperiment(id, { decision, variant: variantKey });
 
   stdout.write(`Experiment completed. Rollout decision: ${decision}\n`);
   if (decision === 'ship') {
@@ -749,6 +916,130 @@ async function shipCommand(args, deps) {
   }
 
   return 0;
+}
+
+async function abCommand(args, deps) {
+  const { stdout, stderr } = deps;
+  const { flag, command, options } = splitCommandArgs(args, 'ab');
+  const { values } = parseArgs({
+    args: options,
+    options: {
+      ...experimentOptions,
+      runs: { type: 'string' },
+      jobs: { type: 'string' },
+      'min-per-arm': { type: 'string' },
+      'max-runs': { type: 'string' },
+      primary: { type: 'string' },
+      ship: { type: 'boolean' },
+    },
+  });
+  const count = positiveInteger(values.runs ?? '120', '--runs');
+  const jobs = positiveInteger(values.jobs ?? '1', '--jobs');
+  const minPerArm = positiveInteger(values['min-per-arm'] ?? '50', '--min-per-arm');
+  const maxRuns = positiveInteger(values['max-runs'] ?? count * 3, '--max-runs');
+  if (maxRuns < count) throw new UsageError('--max-runs must be at least --runs');
+  const { metricRules, initMetrics } = parseMetricRules(values.metric, 'ab');
+  validatePrimary(values.primary, ['duration_ms', 'success', ...metricRules.map(rule => rule.name)], 'ab');
+  const created = await initExperiment(flag, {
+    ...values,
+    metric: initMetrics,
+    hypothesis: values.hypothesis || `${flag}: does the variant beat control?`,
+    start: true,
+  }, deps);
+  if (typeof created === 'number') return created;
+
+  const { adminClient, experimentId, variantOptions, metricIds } = created;
+  if (count / (variantOptions.length + 1) < 50) {
+    stderr.write('[xp] ab: Flagsmith needs about 50 runs per arm for inference\n');
+  }
+  const batchOptions = { flag, command, runOptions: {}, metricRules, userTraits: {} };
+  const eligibleRuns = new Map([['control', 0], ...variantOptions.map(({ key }) => [key, 0])]);
+  let batchSize = count;
+  let totalRuns = 0;
+  while (true) {
+    const { arms } = await runBatch(batchOptions, { count: batchSize, jobs }, deps);
+    totalRuns += batchSize;
+
+    let lowestKey;
+    let lowestCount = Infinity;
+    for (const [key, previous] of eligibleRuns) {
+      const total = previous + (arms.get(key)?.eligible ?? 0);
+      eligibleRuns.set(key, total);
+      if (total < lowestCount) {
+        lowestKey = key;
+        lowestCount = total;
+      }
+    }
+    if (lowestCount >= minPerArm) break;
+
+    const shortfall = `${lowestKey} has ${lowestCount} runs (< ${minPerArm})`;
+    const remaining = maxRuns - totalRuns;
+    if (remaining === 0) {
+      stderr.write(`xp: warning: reached --max-runs ${maxRuns}; ${shortfall}\n`);
+      break;
+    }
+
+    const needed = (minPerArm - lowestCount) * eligibleRuns.size;
+    batchSize = Math.min(remaining, needed + Math.ceil(needed / 10));
+    stderr.write(`xp: ${shortfall}; running ${batchSize} more\n`);
+  }
+
+  const experimentMetrics = metricIds.map(({ metricId, name, expectedDirection }) => ({
+    metric: metricId, metric_name: name, expected_direction: expectedDirection,
+  }));
+  const { code, recommendation } = await showResults(adminClient, experimentId, {
+    wait: true, primary: values.primary, experimentMetrics,
+  }, deps);
+  if (code !== 0) return code;
+  if (recommendation?.startsWith('ship ')) {
+    const key = recommendation.slice('ship '.length);
+    if (values.ship) return shipExperiment(adminClient, experimentId, key, variantOptions, stdout);
+    stdout.write(`xp ship ${flag} ${key}\n`);
+  } else if (recommendation === 'keep control') {
+    stdout.write('No variant won. Nothing was shipped.\n');
+  } else {
+    stdout.write('No recommendation is available. Nothing was shipped.\n');
+  }
+  return 0;
+}
+
+const quietRunnerArg = '--xp-quiet-runner';
+
+function runQuietly(options) {
+  // The runner pipes metric output itself but also echoes it to its own stdout and stderr.
+  // Redirect those descriptors in a subprocess so normal CLI output and concurrent runs stay safe.
+  const child = fork(fileURLToPath(import.meta.url), [quietRunnerArg], {
+    stdio: ['inherit', 'ignore', 'ignore', 'ipc'],
+    execArgv: [],
+    serialization: 'advanced',
+  });
+  return new Promise((resolve, reject) => {
+    child.once('error', reject);
+    child.once('close', (code, signal) => reject(new Error(`quiet runner exited before returning a result (${signal ?? code})`)));
+    child.once('message', ({ result, error }) => {
+      if (error !== undefined) reject(new Error(error));
+      else resolve(result);
+    });
+    child.send(options, error => {
+      if (error) {
+        if (child.connected) child.disconnect();
+        reject(error);
+      }
+    });
+  });
+}
+
+if (process.send && process.argv[2] === quietRunnerArg) {
+  process.once('message', async options => {
+    try {
+      const { runCommand } = await import('./runner.mjs');
+      process.send({ result: await runCommand(options) });
+    } catch (error) {
+      process.send({ error: error instanceof Error ? error.message : String(error) });
+    } finally {
+      process.disconnect();
+    }
+  });
 }
 
 /**

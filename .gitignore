@@ -5,3 +5,4 @@ xp.config.json
 *.log
 .env
 .secrets/
+.xp-admin.json

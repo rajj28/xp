@@ -4,6 +4,17 @@
 
 Built for Toggle Wars Track 3 (WeMakeDevs x Flagsmith). Verdict on our own pre-registered rule: **KEEP** (see [MEMO.md](MEMO.md)).
 
+## Track 03 at a glance
+
+| Judges look for | Where it is in xp |
+|---|---|
+| **Self-hosted Flagsmith** | Everything here ran on self-hosted Flagsmith 2.295.2 (official Docker images, Experimentation on). `quickstart/` brings up the same stack in about 3 minutes, and the demo workflow brings it up inside a GitHub runner. |
+| **Flagsmith is core** | Flagsmith does all of the experiment: the multivariate flag holds the variants, identities pick the arm, events carry the metrics, Experimentation computes the lift, the 95% CI and the chance to win, and `xp ship` rolls the winner out through the same flag. xp keeps no statistics of its own. |
+| **Integrations and plugins** | `action.yml`, a GitHub Action: any CI step becomes an experiment arm, and Flagsmith's verdict lands in the job summary. `--json` and `--markdown` for bots and PR comments. |
+| **Developer tools** | One CLI: `xp init / run / ab / results / ship`. Coloured verdict and a live progress bar in a terminal, plain text in pipes. Fail-open: if Flagsmith is down, your command still runs (control). |
+| **Easy for others to reuse** | `npm install`, then three quickstart commands; or fork the repo and run the **xp demo** workflow. 197 tests (`npm test`). Every number below has its command and raw data in `results/`. |
+| **Impact** | Real questions answered on real tools: is fresh-session retry worth it for an AI coding agent (no: 35% more tokens, no more fixes), do the popular vitest speed tips help (`--no-isolate` made ohash 4.3% *slower*), does gzip level 1 pay off. |
+
 ## Why
 
 Benchmarks run back to back (A then B) mix up the change with whatever the machine was doing at the time. xp interleaves the arms by design: every run is randomly assigned, so load drift falls evenly on both. And because the variant comes from a flag, the same experiment runs on laptops, CI and Docker, and shipping the winner is one command.
@@ -16,11 +27,63 @@ Benchmarks run back to back (A then B) mix up the change with whatever the machi
 | Overhead of wrapping a command with xp (local Flagsmith) | median 200.7 ms under load and 204.2 ms on a quiet machine, 60 interleaved pairs each | `node exp/drift/overhead.mjs --n 60 --flag xp_probe_mwuozzef` | `results/overhead/`, `results/overhead-real-underload-*.json` |
 | vitest knobs on a real repo (unjs/ohash v1.1.4, 210 runs) | `--pool=threads` -1.5% wall time, CI [-2.9%, -0.16%]; `--no-isolate` +4.3% slower, CI [+3.1%, +5.5%]; n = 72 / 62 / 64 | `node exp/build/run.mjs --flag xp_build_vitest --unit run --runs 210` | `results/build/` |
 | AI agent context: a "Project conventions" section in `AGENTS.md` vs none (Hermes agent, nemotron-3.5-super, 140 real runs over 8 small generated coding tasks) | task_success 100% in both arms (no difference). Time per task -12.7%, CI [-24.9%, -0.5%], chance to win 97.9%. Tokens per run 37,863 vs 33,118 (-12.5%, local means) | `node exp/agent/loop.mjs --flag xp_agent_ctx2 --runs 140` then `xp results xp_agent_ctx2 --json` | `results/k2/` |
+| The pitch example, for real: vitest `--maxWorkers` 4 vs 8 (remeda v2.62.4, 179 test files, 130 interleaved runs, pre-registered in SPEC.md section 8) | 8 workers 1.04% faster, CI [-1.61%, -0.47%], chance to win 99.98%, n = 69 / 61. A flaky timing test in remeda (`funnel.remeda-debounce`, fails about half the time outside xp too) failed 33 runs; excluding them as pre-registered: -1.38%, Welch CI [-2.01%, -0.75%], n = 49 / 48. Shipped with `xp ship xp_workers w8`; the next 3 runs got `w8` | `bash exp/workers/run.sh` (flag from `xp init` in SPEC.md section 8) | `results/workers/` |
+| AI agent after a failed CI run: resume the same session vs start a fresh one in the same workspace (Hermes agent, nemotron-3.5-super, 120 real recoveries of 24 failed first attempts on 6 generated QA tasks, pre-registered in SPEC.md section 8) | Fix rate: no measurable difference (32% vs 31%, CI [-54%, +46%]). Fresh used 35% more tokens, CI [+7.2%, +63.1%], and took 44% longer. By the pre-registered rule, resume wins and was shipped. No first attempt passed CI (0/28, 8-turn cap). A duplicate loop briefly overlapped this run; the clean-subset check gives the same decision (`results/fork/INTEGRITY.md`) | `node exp/fork/fork.mjs loop --flag xp_fork --runs 120 --jobs 6`, then `xp results xp_fork` | `results/fork/` |
 | Ship the winner | `xp ship xp_agent_ctx2 conventions`, then 10/10 Windows runs and 10/10 Docker runs got `conventions`; the repo stayed git-clean (xp restores overlay files) | see `p_k3` in `exp/finish/finish.sh` | `results/k3/` |
 
 CI = 95% confidence interval from Flagsmith's own inference (K1 uses Welch intervals computed in `exp/finish/finish-lib.mjs`). The 8 agent tasks are generated QA fixtures (simulated task data); the agent runs on them are real. All numbers come from one Windows 11 laptop against a self-hosted Flagsmith 2.295.2.
 
 `exp/finish/finish.sh` is the driver that ran everything above in order and wrote `results/SUMMARY.txt` (it has absolute paths for our machine; read it as the exact record of what ran).
+
+## Quickstart: self-hosted Flagsmith plus a real experiment, about 3 minutes
+
+You need Docker and Node 20 or newer. Run from the repo root:
+
+```sh
+npm install
+docker compose -f quickstart/docker-compose.yml up -d   # self-hosted Flagsmith 2.295.2 with Experimentation, on localhost:8000
+node quickstart/setup.mjs    # creates the org, project, environment and keys, and writes ./xp.config.json (gitignored)
+node quickstart/demo.mjs     # one xp ab command: gzip level 6 vs 1, 120+ real runs, Flagsmith's verdict, ships the winner
+```
+
+On a fresh install, setup took 101 s (most of it database migrations). The demo took 22 s on our laptop: 100 planned runs split 56/44, so xp topped up 14 more runs until every arm had the 50 Flagsmith needs, then Flagsmith said level 1 cut wall time by 12.68%, 95% CI [-16.44%, -8.93%], 100% chance to win (n = 63 / 51), and xp shipped it. The `bytes` metric shows the cost: output about 4% larger. Your numbers will vary by machine. After setup, `xp` reads `./xp.config.json`, so no env vars are needed. Port 8000 taken? Set `XP_QS_PORT` and pass `--url` to setup. Start over with `docker compose -f quickstart/docker-compose.yml down -v`, then delete `xp.config.json`.
+
+## In CI: the GitHub Action
+
+`action.yml` makes any CI step an experiment arm on your self-hosted Flagsmith. In GitHub Actions, `xp results` (and `xp ab`) also write Flagsmith's verdict to the job summary.
+
+```yaml
+# Every CI run is one sample: the test step gets the pool Flagsmith assigns.
+- uses: <owner>/xp@main
+  with:
+    flag: vitest_pool
+    run: npx vitest run {{args}}
+    args: --unit run
+    api-url: https://flags.example.com/api/v1/
+    environment-key: ${{ secrets.FLAGSMITH_ENV_KEY }}
+
+# Nightly: read the verdict into the job summary.
+- uses: <owner>/xp@main
+  with:
+    command: results
+    flag: vitest_pool
+    api-url: https://flags.example.com/api/v1/
+    master-key: ${{ secrets.FLAGSMITH_ADMIN_KEY }}
+    project-id: '1'
+```
+
+Inputs: `command` (`run`, `ab`, `results`, `init`, `ship`), `flag`, `run` (the shell command; `{{name}}` placeholders come from the variant), `args` (extra xp options, split on spaces), and `api-url`, `environment-key`, `master-key`, `project-id` (or an `xp.config.json` in the workspace). Keys go in secrets; xp removes them from the environment of the command it runs.
+
+Try it with nothing to set up: fork this repo and run the **xp demo** workflow (`.github/workflows/xp-demo.yml`). The runner starts self-hosted Flagsmith with the quickstart compose file, runs the gzip experiment as one `xp ab`, ships the winner, and puts Flagsmith's verdict in the job summary.
+
+## What you can build on xp
+
+xp is the plumbing: a flag picks a variant, the command runs with it, Flagsmith decides. These are the shapes we ran for real (raw data in `results/`):
+
+- **Tune CI for speed or cost.** Test runner pools, worker counts, cache settings, Docker build flags: one variant per knob, every CI run is a sample, ship the winner to every pipeline. (vitest on ohash and remeda above.)
+- **Tune an AI coding agent's policy.** Variants can be files: xp writes `AGENTS.md` or a prompt file for the run and restores it afterwards. Measure tokens, time and task success per variant; we did this for project conventions and for retry strategy (resume vs fresh).
+- **Pick build and runtime settings.** Compression levels, bundler targets, JVM or Node flags: anything set by an env var, an argument or a file.
+- **Feed bots and dashboards.** `xp results --json` for machines, `--markdown` for PR comments and job summaries.
 
 ## Install
 
@@ -47,6 +110,15 @@ xp removes `XP_ENV_KEY` and `XP_MASTER_KEY` from the environment of the command 
 
 ## Use
 
+### One command
+
+```sh
+xp ab gzip --vars level=6,1 --runs 120 --jobs 4 --metric bytes='bytes=(\d+)' --ship -- node quickstart/work.mjs {{level}}
+```
+
+This starts an experiment comparing gzip levels 6 and 1, runs the workload 120 times with up to four jobs, and waits for results.
+If the random split leaves an arm under 50 runs, xp runs more until each arm has enough (`--min-per-arm`, capped by `--max-runs`). With `--ship`, xp rolls out the winner when Flagsmith's results recommend it.
+
 ```sh
 # 1. Create the flag and experiment. Each variant is a document with env, args, vars and/or files.
 xp init vitest_pool --control '{"vars":{"args":""}}' \
@@ -63,7 +135,9 @@ xp ship vitest_pool threads
 - **Variant documents:** `env` (environment variables), `args` (appended arguments), `vars` (replace `{{name}}` in the command), `files` (path to content, written before the run and restored afterwards; paths must stay inside the working directory).
 - **Units** (`--unit`): `run` (a new unit every run, for interleaved benchmarks), `machine`, `repo` or `branch` (stable assignment).
 - **Metrics:** exit code and duration are always reported. Add your own with `--metric NAME=REGEX` (captures a number from the command's output) or `--metrics-file path.json` (the command writes JSON there); the agent harness reports `task_success` and `tokens` this way.
+- Use `--primary NAME` with `xp results` or `xp ab` to choose the metric that decides the recommendation. The default is `duration_ms`.
 - **Logs:** `--log-json file.jsonl` keeps one row per run (variant, fail-open, exit code, duration, metrics, overhead).
+- **Output:** in a terminal, lifts whose 95% CI excludes zero are green (good) or red (bad), a one-line verdict ends the table, and `run`/`ab` show a live progress bar. Pipes and logs get plain text; `NO_COLOR` turns colour off, `FORCE_COLOR=1` forces it on. `--json` and `--markdown` are for machines.
 - **Fail-open:** if Flagsmith is unreachable or slow, xp runs control, marks the row `failOpen`, and never blocks your command.
 
 ## Honest notes

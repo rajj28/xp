@@ -1,0 +1,33 @@
+# Fork the repo, open Actions, run "xp demo". The runner starts self-hosted Flagsmith (official images,
+# Experimentation on), xp runs one real experiment against it, and Flagsmith's verdict lands in the job summary.
+name: xp demo (self-hosted Flagsmith in CI)
+on:
+  workflow_dispatch:
+jobs:
+  experiment:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-audit --no-fund
+      - name: Start self-hosted Flagsmith
+        run: docker compose -f quickstart/docker-compose.yml up -d
+      - name: Create the project and keys (writes xp.config.json)
+        run: node quickstart/setup.mjs
+      - name: "One experiment: is gzip level 1 faster than level 6 here?"
+        uses: ./
+        with:
+          command: ab
+          flag: gzip_level
+          args: --vars level=6,1 --runs 120 --jobs 4 --metric bytes=bytes=(\d+) --ship
+          run: node quickstart/work.mjs {{level}}
+      - name: After the ship, Flagsmith serves the winner to every run
+        uses: ./
+        with:
+          command: run
+          flag: gzip_level
+          args: --repeat 4
+          run: node quickstart/work.mjs {{level}}

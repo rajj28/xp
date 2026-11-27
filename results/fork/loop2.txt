@@ -1,0 +1,11 @@
+[loop] 2/68 cp001-02-semver exit=0 [recover] cp001-02-semver fresh fixed=0 tokens=42416 149.4s
+[loop] 4/68 cp004-05-slug exit=1 [fork] EPERM, Permission denied: \\?\D:\t3-exp\fork\ws\cp004-05-slug '\\?\D:\t3-exp\fork\ws\cp004-05-slug'
+[loop] 3/68 cp002-03-csv exit=0 [recover] cp002-03-csv fresh fixed=0 tokens=45502 178.7s
+[loop] 5/68 cp007-02-semver exit=0 [recover] cp007-02-semver resume fixed=0 tokens=20421 77s
+[loop] 7/68 cp010-05-slug exit=1 [fork] EPERM, Permission denied: \\?\D:\t3-exp\fork\ws\cp010-05-slug '\\?\D:\t3-exp\fork\ws\cp010-05-slug'
+[loop] 1/68 cp000-01-duration exit=0 [recover] cp000-01-duration fresh fixed=0 tokens=64382 264.2s
+[loop] 8/68 cp013-02-semver exit=0 [recover] cp013-02-semver resume fixed=0 tokens=23516 40.2s
+[loop] 10/68 cp016-05-slug exit=1 [fork] EPERM, Permission denied: \\?\D:\t3-exp\fork\ws\cp016-05-slug '\\?\D:\t3-exp\fork\ws\cp016-05-slug'
+[loop] 6/68 cp005-06-wrap exit=0 [recover] cp005-06-wrap resume fixed=0 tokens=34405 136.8s
+[loop] 9/68 cp003-04-roman exit=0 [recover] cp003-04-roman resume fixed=0 tokens=24768 61.5s
+[loop] 11/68 cp019-02-semver exit=0 [recover] cp019-02-semver resume fixed=0 tokens=26534 76.5s

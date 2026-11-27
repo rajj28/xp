@@ -44,11 +44,11 @@ Status: half-day prototype that decides KEEP or KILL. Planner: Claude. Builders:
 ## 3. File ownership
 | Task | Owns |
 |---|---|
-| T1 | src/units.mjs, src/variant.mjs, src/runner.mjs, test/units.test.mjs, test/variant.test.mjs, test/runner.test.mjs, NOTES-T1.md |
-| T2 | src/flagsmith.mjs, src/admin.mjs, test/flagsmith.test.mjs, test/admin.test.mjs, test/helpers/mock-flagsmith.mjs, NOTES-T2.md |
-| T3 | bin/xp.mjs, src/cli.mjs, src/config.mjs, src/format.mjs, test/cli.test.mjs, NOTES-T3.md |
-| T4 | exp/drift/**, exp/build/**, exp/fleet/**, NOTES-T4.md |
-| T5 | exp/agent/**, NOTES-T5.md |
+| T1 | src/units.mjs, src/variant.mjs, src/runner.mjs, test/units.test.mjs, test/variant.test.mjs, test/runner.test.mjs, docs/agent-notes/NOTES-T1.md |
+| T2 | src/flagsmith.mjs, src/admin.mjs, test/flagsmith.test.mjs, test/admin.test.mjs, test/helpers/mock-flagsmith.mjs, docs/agent-notes/NOTES-T2.md |
+| T3 | bin/xp.mjs, src/cli.mjs, src/config.mjs, src/format.mjs, test/cli.test.mjs, docs/agent-notes/NOTES-T3.md |
+| T4 | exp/drift/**, exp/build/**, exp/fleet/**, docs/agent-notes/NOTES-T4.md |
+| T5 | exp/agent/**, docs/agent-notes/NOTES-T5.md |
 
 ## 4. Interfaces (exact; other tasks code against these)
 
@@ -176,12 +176,12 @@ export function createAdmin({ apiUrl, masterKey, envKey, projectId, fetchImpl = 
 
 ### 4.7 src/cli.mjs + bin/xp.mjs (T3)
 `export async function main(argv, deps)` returns the exit code. bin/xp.mjs runs `process.exitCode = await main(process.argv.slice(2))`.
-`deps` defaults to the real modules. Tests inject fakes: `{ units, variant, runner, flagsmith, admin, config, stdout, stderr, now }`.
+`deps` defaults to the real modules. Tests can inject `{ units, variant, runner, flagsmith, admin, config, stdout, stderr, now, sleep }`. `now()` returns Unix time in milliseconds, and `sleep(ms)` resolves after the given delay. An injected runner may provide `runQuietly` with the same signature as `runCommand`.
 Argument parsing uses `node:util` `parseArgs`. Everything after the first `--` is the command, verbatim.
 
 **1. `xp run`**
 ```
-xp run <flag> [--unit run|machine|branch|repo] [--unit-id ID] [--metric NAME=REGEX]... [--metrics-file PATH] [--trait KEY=VALUE]... [--log-json PATH] [--dry-run] [--verbose] -- <command...>
+xp run <flag> [--repeat N] [--jobs J] [--unit run|machine|branch|repo] [--unit-id ID] [--metric NAME=REGEX]... [--metrics-file PATH] [--trait KEY=VALUE]... [--log-json PATH] [--dry-run] [--verbose] -- <command...>
 ```
 Steps:
 1. Load config, resolve the unit (default `run`), then call `evaluate`. Traits always include `xp_os=process.platform` and `xp_ci=String(!!env.CI)`.
@@ -192,21 +192,26 @@ Steps:
 6. `--log-json PATH` appends one JSON line per run: `{ ts, flag, unitKind, identifier, variant, inExperiment, failOpen, exitCode, durationMs, metrics, overheadMs }`.
 7. `--verbose` prints `[xp] <flag> unit=<kind> variant=<key> inExperiment=<bool> exit=<code> duration=<ms>ms overhead=<ms>ms` to stderr. Overhead = total xp wall time minus durationMs.
 8. `--dry-run` prints the variant and the final command, runs nothing, and exits 0.
-9. The exit code is ALWAYS the command's exit code.
+9. A single run returns the command's exit code.
+
+`--repeat N` runs the command N times and `--jobs J` allows up to J concurrent runs. Both are positive integers and default to 1. Repeating requires fresh `run` units with no `--unit-id`. `--metrics-file` requires one job. Within the batch, a run that overlays files executes alone. `--dry-run` previews one assignment without running the command.
+
+With N greater than 1, child stdout and stderr are suppressed and regex metrics still apply. Stderr reports progress every `max(1, floor(N/10))` completed runs. Stdout prints `<variantKey>: n=<runs> ok=<exit-0 runs> mean duration_ms=<mean to one decimal>` for each observed arm, followed by `xp: <N> runs, <F> non-zero exits, <O> failed open`. A repeated run exits 0 if all commands exited 0, or 1 otherwise.
 
 **2. `xp init`**
 ```
-xp init <flag> --control JSON --variant KEY=JSON [--variant ...] [--metric NAME:AGG:DIR]... [--hypothesis TEXT] [--split N,N,...] [--start]
+xp init <flag> (--vars NAME=A,B[,C...] | --control JSON --variant KEY=JSON [--variant ...]) [--metric NAME:AGG:DIR]... [--hypothesis TEXT] [--split N,N,...] [--start]
 ```
 - Always creates the metrics `duration_ms:mean:down` and `success:occurrence:up`, plus every `--metric`. Event names are `<flag>.<NAME>`.
 - The default split is equal across variants; control gets the remainder.
+- `--vars` creates `vars` documents with string values. The first value is control and each subsequent value is a variant. Build keys as `NAME_value`, replacing characters outside `[A-Za-z0-9_-]` with `_`. An empty name, fewer than two values, duplicate values, duplicate sanitized keys, or mixing `--vars` with `--control` or `--variant` exits 2.
 - Prints the created ids.
 
 **3. `xp results`**
 ```
-xp results <flag> [--refresh] [--json]
+xp results <flag> [--refresh] [--wait [--wait-timeout S]] [--primary NAME] [--json]
 ```
-Refresh if asked, then `getResults`. Print the table from 4.8; `--json` prints the raw JSON instead.
+`--refresh` requests a refresh before `getResults`. `--wait` requests a refresh and polls immediately, then every 5 seconds until `results.as_of >= results.refresh_requested_at` or the timeout. `--wait-timeout S` sets the timeout in non-negative seconds (default 180). Print the tables from 4.8 or the raw JSON with `--json`. `--primary NAME` selects the decision metric (default `duration_ms`). An unknown name lists the experiment's metric names on stderr and exits 2. On timeout, print the last response, write a note to stderr, and exit 1.
 
 **4. `xp ship`**
 ```
@@ -214,13 +219,27 @@ xp ship <flag> <variantKey|control>
 ```
 Calls `completeExperiment`, then prints which value every unit now gets.
 
-**5. Help and errors.** `xp help` or an unknown command prints usage and exits 2. Bad arguments also exit 2.
+**5. `xp ab`**
+```
+xp ab <flag> (--vars NAME=A,B[,C...] | --control JSON --variant KEY=JSON [--variant ...]) [--runs N] [--jobs J] [--min-per-arm M] [--max-runs C] [--metric NAME=REGEX[:up|:down]]... [--primary NAME] [--hypothesis TEXT] [--ship] -- <command...>
+```
+- Create and start an experiment as with `xp init --start`. `--hypothesis` defaults to `<flag>: does the variant beat control?`.
+- Each `--metric` supplies the capture regex and creates a `NAME:mean:DIR` metric. Only a trailing `:up` or `:down` specifies direction. The default is `down`.
+- Run N times with up to J jobs as with `xp run --repeat N --jobs J`. `--runs` defaults to 120 and `--jobs` defaults to 1. Warn on stderr if planned runs divided by the number of arms is less than 50.
+- After the planned runs, use the local run tallies to check that control and every variant have at least `--min-per-arm` finished runs (default 50). Only exit-zero runs without fail-open count toward this minimum.
+- If an arm falls short, run another batch with the same `--jobs`. Multiply the largest shortfall by the number of arms, add 10 percent, and round up. Limit the batch to the remaining `--max-runs` budget (default three times `--runs`). Both new options take positive integers, and `--max-runs` must be at least `--runs`. All attempts count toward the cap.
+- Before each top-up batch, print the arm with the largest shortfall, its eligible run count, and the batch size on stderr. If the cap is reached with an arm still below the minimum, warn on stderr and continue to results.
+- Validate `--primary NAME` against the built-in and custom metric names before setup. Wait for fresh results as with `xp results --wait`, passing along `--primary`, and print the normal tables. On `ship KEY`, `--ship` rolls out that key as with `xp ship` and prints the rollout. Without `--ship`, print `xp ship <flag> <key>`. On `keep control`, say no variant won and nothing was shipped.
+- Exit 0 when the pipeline completes, regardless of the recommendation or child exit codes. A CLI failure in setup, execution, results, or shipping exits non-zero.
+
+**6. Help and errors.** `xp help` or an unknown command prints usage and exits 2. Bad arguments also exit 2.
 
 ### 4.8 src/format.mjs (T3)
-`formatResults(results)` returns a string.
-- **One row per variant:** key, n, conversions or mean, lift vs control, CI, chance to win.
-- **Then one statistics line:** winner, significant, p-value, recommendation, sample_size_warning.
-- Tolerate missing fields by printing `-`. The real result shape is in `docs/FLAGSMITH-FACTS.md`.
+`formatResults(results, { primary, experimentMetrics })` returns a string. Both options are optional. `renderResults` also returns the recommendation used by `xp ab`.
+
+- Print one table per metric in experiment order. Title each `NAME (lower is better)` or `NAME (higher is better)` using its expected direction when present, and append ` [primary]` to the selected metric. Keep the columns for variant, n, mean, lift vs control, CI (95%), and chance to win.
+- Follow the tables with one Statistics block. Use the primary metric alone for winner, significance, and recommendation. The variant with the highest `chance_to_win` wins at a value above 0.95. Report `significant: yes` and recommend `ship KEY` unless SRM is detected. If every variant has a chance below 0.05, report `winner: control`, `significant: yes`, and `keep control`. Otherwise report `winner: -`, `significant: no`, and `keep control`.
+- Preserve the SRM p-value and warning for p < 0.01 and the warning for minimum n < 50. Print `-` for missing fields. The real result shape is in `docs/FLAGSMITH-FACTS.md`.
 
 ## 5. Task briefs
 
@@ -294,7 +313,7 @@ Every script must support `--dry-run`, which prints the planned commands and tou
   - be MIT/Apache licensed;
   - use Vitest;
   - finish `npm ci` + `npx vitest run` on Windows in under 60 s.
-- Record the repo URL and SHA in NOTES-T4.md.
+- Record the repo URL and SHA in docs/agent-notes/NOTES-T4.md.
 - `flag-values.json`: control `{"vars":{"vitest_args":""}}` versus 1 to 2 real variants of Vitest knobs. Examples: `--pool=threads`, `--no-isolate`, `--maxWorkers=50%`. Use `vars` or `args`.
 - `run.mjs --runs N --flag F` loops `xp run F --unit run --log-json out/build.jsonl -- npx vitest run`, with the variant knobs applied.
 
@@ -348,3 +367,29 @@ Committed before any measurement against a real Flagsmith server; the commit tha
 **KEEP** = Overhead AND K2 AND K3 AND (K1 OR at least 3 command-backed README rows). Otherwise **KILL**.
 
 A command-backed row names the exact command that produced it and the raw output file it was computed from.
+
+## 8. Experiments after the verdict (pre-registered 26 Nov 2026, before their first run)
+
+These don't change the KEEP verdict in section 7. Each is written down before it runs, the same way as K1-K3.
+
+### E5: 4 vs 8 test workers on a real repo
+- **Repo:** remeda v2.62.4 (commit b7d47c0acee6a7ae55f1e2312d275e50a0612e73), `packages/remeda`, 179 runtime test files, installed with `npm ci`.
+- **Command:** `xp run xp_workers --unit run -- npx vitest run --project runtime --maxWorkers={{w}}` (script: `exp/workers/run.sh`).
+- **Arms:** control `{"vars":{"w":"4"}}`, variant `w8` `{"vars":{"w":"8"}}`, 50/50, a new identity every run (interleaved).
+- **Runs:** 130 total. Primary metric: `duration_ms`. Machine: Windows 11 laptop, 20 logical cores, local self-hosted Flagsmith 2.295.2.
+- **Exclusions:** runs that fail open or exit non-zero are dropped and reported.
+- **Decision:** if Flagsmith's 95% CI for `duration_ms` (w8 vs control) excludes 0, the faster arm wins and is shipped with `xp ship xp_workers <winner>`. Otherwise the result is "no measurable difference" and nothing is shipped.
+
+### E1: Fork the Failure (resume vs fresh after a failed CI run)
+- **Question:** when a coding agent's change fails CI, does continuing the same session or starting a fresh session in the same workspace fix it more often, and at what token cost?
+- **Tasks:** the 6 generated QA fixtures in `exp/fork/tasks/` (simulated task data). Each `task.md` is a short ticket; the full rule list is in `hidden/RULES.md`, and CI runs the 2 visible tests plus a hidden suite that checks every rule, like a real repo whose full suite encodes requirements the ticket does not mention. Reference solutions in `.solution/` pass CI and the stubs fail. The agent never sees `.solution/` or `hidden/`.
+- **Agent:** Hermes `chat -Q --yolo --ignore-user-config --provider nvidia -m nvidia/nemotron-3.5-super-vl-120b-a12b -t file,terminal`, the same model as K2 for first attempts and recoveries. `--ignore-user-config` drops the config's fallback models, so no run silently switches model (the pilot found this happening).
+- **Step 1, harvest:** first attempts round-robin over the tasks, 6 in parallel, capped at 8 tool iterations (`node exp/fork/fork.mjs harvest --target 24 --max 60 --jobs 6 --first-turns 8`). An attempt becomes a checkpoint when the agent changed `src/`, exited 0 within 5 minutes, and CI failed: a workspace snapshot, the Hermes session id and the CI output. The first-attempt pass rate is reported.
+- **Step 2, recover (the experiment):** `node exp/fork/fork.mjs loop --flag xp_fork --runs 120 --jobs 6`. Each run is `xp run xp_fork --unit run --metrics-file ... -- node fork.mjs recover <checkpoint> --strategy {{strategy}}`, a new identity every run, so Flagsmith picks the arm. The 6 jobs own disjoint checkpoints and go round-robin through them. Recoveries are capped at 20 tool iterations and 5 minutes.
+  - Control `{"vars":{"strategy":"resume"}}`: a copy of the original session (so replays never see each other) is resumed with "CI ran the full test suite on this change and it failed. Fix the implementation so that every test passes. Do not edit test files." plus the CI output.
+  - Variant `fresh` `{"vars":{"strategy":"fresh"}}`: a new session gets `task.md`, a note that a previous attempt already worked in this directory, the same request and the same CI output.
+  - Both arms start from the same restored snapshot at the same path. CI always uses the original visible and hidden tests, so edits to test files never count.
+- **Metrics:** primary `fixed` (1 if CI passes after recovery, `fixed:mean:up`); secondary `tokens` (tokens used by the recovery only, `tokens:mean:down`) and `agent_s` (`agent_s:mean:down`).
+- **Exclusions:** runs that fail open, and agent errors (Hermes exits non-zero without timing out, e.g. an API failure), are dropped and reported. A recovery that hits the 5-minute limit is scored as it stands: CI decides `fixed`.
+- **Decision:** if Flagsmith's 95% CI for `fixed` excludes 0, the arm with the higher fix rate wins. Otherwise, if the CI for `tokens` excludes 0, the cheaper arm wins. Otherwise "no measurable difference". A winner is shipped with `xp ship xp_fork <winner>`. Fewer than 50 runs per arm after exclusions means no verdict.
+- **Pilot (not used for results):** `D:/t3-exp/fork-smoke-exp`. Uncapped, nemotron-super solved all 6 full-spec tasks first try; with tickets and an 8-turn cap all 6 first attempts failed CI; 4 recoveries ran end to end (1 fixed).

@@ -89,6 +89,7 @@ function createFakes() {
   let createdExperiment = null;
   let refreshed = false;
   let completed = null;
+  let nextMetricId = 30;
 
   const fakeAdmin = {
     createAdmin: () => ({
@@ -105,7 +106,7 @@ function createFakes() {
         key,
       }),
       createMetric: async ({ name, event, aggregation, direction, description }) => ({
-        id: 30,
+        id: nextMetricId++,
         name,
         event,
         aggregation,
@@ -549,6 +550,34 @@ describe('CLI - xp results', () => {
     assert.ok(logs.stdout.includes('"payload"'));
   });
 
+  test('--primary uses the experiment definitions with a payload-only results response', async () => {
+    const { deps, fakeAdmin, logs } = createFakes();
+    const client = fakeAdmin.createAdmin();
+    fakeAdmin.createAdmin = () => client;
+    const response = await client.getResults();
+    delete response.results.metrics;
+    client.getResults = async () => response;
+
+    assert.equal(await main(['results', 'test_flag', '--primary', 'success'], deps), 0);
+    assert.match(logs.stdout, /^duration_ms \(lower is better\)$/m);
+    assert.match(logs.stdout, /^success \(higher is better\) \[primary\]$/m);
+    assert.match(logs.stdout, /winner: -\n  significant: no/);
+    assert.match(logs.stdout, /recommendation: keep control/);
+
+    logs.stdout = '';
+    assert.equal(await main(['results', 'test_flag', '--primary', 'success', '--json'], deps), 0);
+    assert.equal(logs.stdout, JSON.stringify(response, null, 2) + '\n');
+  });
+
+  test('unknown --primary exits 2 and lists the experiment metric names', async () => {
+    const { deps, fakeAdmin, logs } = createFakes();
+
+    assert.equal(await main(['results', 'test_flag', '--refresh', '--primary', 'bytes'], deps), 2);
+    assert.match(logs.stderr, /unknown --primary .*bytes.*duration_ms, success/);
+    assert.equal(logs.stdout, '');
+    assert.equal(fakeAdmin._getRefreshed(), false);
+  });
+
   test('--refresh calls refreshResults', async () => {
     const { deps, fakeAdmin } = createFakes();
 
@@ -661,5 +690,636 @@ describe('CLI - secrets not in output', () => {
     assert.ok(!logs.stderr.includes('test-env-key'));
     assert.ok(!logs.stderr.includes('test-master-key'));
     assert.ok(!logs.stderr.includes('test-project'));
+  });
+});
+
+describe('CLI - vars shorthand', () => {
+  test('creates string-valued documents, sanitized keys, and an equal split', async () => {
+    const { deps, fakeAdmin } = createFakes();
+    const client = fakeAdmin.createAdmin();
+    const original = client.createMvOption;
+    const variants = [];
+    client.createMvOption = async input => {
+      variants.push(input);
+      return original(input);
+    };
+    fakeAdmin.createAdmin = () => client;
+
+    const code = await main(['init', 'gzip', '--vars', 'level.name=06,1,fit+🌟'], deps);
+
+    assert.equal(code, 0);
+    const created = fakeAdmin._getCreatedExperiment();
+    assert.deepEqual(JSON.parse(created.controlValue), { vars: { 'level.name': '06' } });
+    assert.deepEqual(variants.map(({ key, value }) => [key, JSON.parse(value)]), [
+      ['level_name_1', { vars: { 'level.name': '1' } }],
+      ['level_name_fit__', { vars: { 'level.name': 'fit+🌟' } }],
+    ]);
+    assert.deepEqual(created.options.map(({ percentage }) => percentage), [100 / 3, 100 / 3]);
+  });
+
+  test('rejects malformed or mixed shorthand before contacting admin', async () => {
+    for (const [args, message] of [
+      [['--vars', 'level=6,1', '--control', '{}'], /cannot be combined/],
+      [['--vars', 'level=6,1', '--variant', 'one={}'], /cannot be combined/],
+      [['--vars', '=6,1'], /non-empty name/],
+      [['--vars', 'level=6'], /at least two values/],
+      [['--vars', 'level=6,6'], /values must be unique/],
+      [['--vars', 'level=6,fast+a,fast/a'], /sanitized keys must be unique/],
+    ]) {
+      const { deps, fakeAdmin, logs } = createFakes();
+      fakeAdmin.createAdmin = () => assert.fail('admin was called');
+      assert.equal(await main(['init', 'gzip', ...args], deps), 2);
+      assert.match(logs.stderr, message);
+    }
+  });
+});
+
+describe('CLI - repeated runs', () => {
+  test('uses fresh units and a bounded pool, logs each result, and summarizes failed runs', async t => {
+    const { deps, logs, fakeFlagsmith, fakeRunner, fakeUnits } = createFakes();
+    const logPath = join(tmpdir(), `xp-repeat-${process.pid}.jsonl`);
+    t.after(() => { if (existsSync(logPath)) unlinkSync(logPath); });
+
+    let units = 0;
+    const resolveUnit = fakeUnits.resolveUnit;
+    fakeUnits.resolveUnit = (kind, options) => ({ ...resolveUnit(kind, options), identifier: `unit-${++units}` });
+    const evaluate = fakeFlagsmith.evaluate;
+    fakeFlagsmith.evaluate = async options => {
+      const result = await evaluate(options);
+      if (options.identity === 'unit-3') return { ok: true, found: true, enabled: false };
+      if (options.identity === 'unit-4') return { ...result, variant: 'control' };
+      return result;
+    };
+
+    let active = 0;
+    let peak = 0;
+    let started = 0;
+    fakeRunner.runCommand = () => assert.fail('repeat used the terminal runner');
+    fakeRunner.runQuietly = async ({ cmd, metricRules }) => {
+      assert.deepEqual(cmd, ['echo', 'bytes=72']);
+      const match = metricRules[0].regex.exec(cmd[1]);
+      const index = ++started;
+      peak = Math.max(peak, ++active);
+      await new Promise(setImmediate);
+      active--;
+      return { exitCode: index === 2 ? 7 : 0, durationMs: index * 10, metrics: { bytes: Number(match?.[1]) }, warnings: [] };
+    };
+
+    const code = await main([
+      'run', 'gzip', '--repeat', '4', '--jobs', '2', '--unit', 'run', '--metric', 'bytes=(\\d+)',
+      '--trait', 'pool=repeat', '--log-json', logPath, '--', 'echo', 'bytes=72',
+    ], deps);
+
+    assert.equal(code, 1);
+    assert.equal(peak, 2);
+    const calls = fakeFlagsmith._getCalls();
+    assert.deepEqual(calls.evaluateCalls.map(({ identity }) => identity), ['unit-1', 'unit-2', 'unit-3', 'unit-4']);
+    assert.ok(calls.evaluateCalls.every(({ transient, traits }) => transient && traits.pool === 'repeat'));
+    assert.deepEqual(calls.recordMetricsCalls.map(({ metrics, success }) => [metrics.bytes, success]), [[72, true], [72, false], [72, true]]);
+    assert.equal(calls.recordExposureCalls.length, 3);
+    assert.equal(calls.flushCalls.length, 3);
+    const rows = readFileSync(logPath, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+    assert.deepEqual(rows.map(({ identifier, failOpen, exitCode }) => [identifier, failOpen, exitCode]), [
+      ['unit-1', false, 0], ['unit-2', false, 7], ['unit-3', true, 0], ['unit-4', false, 0],
+    ]);
+    assert.match(logs.stdout, /^test_variant: n=2 ok=1 mean duration_ms=15\.0$/m);
+    assert.match(logs.stdout, /^control: n=2 ok=2 mean duration_ms=35\.0$/m);
+    assert.match(logs.stdout, /^xp: 4 runs, 1 non-zero exits, 1 failed open$/m);
+    assert.match(logs.stderr, /^xp: 4\/4 runs finished$/m);
+  });
+
+  test('defaults to one job, passes the metrics file, and reports every tenth of a batch', async () => {
+    const { deps, fakeRunner, logs } = createFakes();
+    let active = 0;
+    fakeRunner.runCommand = async ({ metricsFile }) => {
+      assert.equal(metricsFile, 'metrics.json');
+      assert.equal(++active, 1);
+      await new Promise(setImmediate);
+      active--;
+      return { exitCode: 0, durationMs: 10, metrics: {}, warnings: [] };
+    };
+
+    assert.equal(await main(['run', 'gzip', '--repeat', '21', '--metrics-file', 'metrics.json', '--', 'echo', 'ok'], deps), 0);
+    assert.deepEqual(logs.stderr.trim().split('\n'), Array.from({ length: 10 }, (_, i) => `xp: ${(i + 1) * 2}/21 runs finished`));
+    assert.match(logs.stdout, /^xp: 21 runs, 0 non-zero exits, 0 failed open$/m);
+  });
+
+  test('real runner captures both streams for metrics without echoing them', async t => {
+    const { deps, logs, fakeFlagsmith } = createFakes();
+    delete deps.runner;
+    const echoed = [];
+    for (const stream of [process.stdout, process.stderr]) {
+      const write = stream.write;
+      t.mock.method(stream, 'write', function (chunk, ...args) {
+        if (String(chunk).includes('xp-quiet-probe')) echoed.push(String(chunk));
+        return write.call(this, chunk, ...args);
+      });
+    }
+
+    const code = await main([
+      'run', 'gzip', '--repeat', '2', '--jobs', '2',
+      '--metric', 'bytes=xp-quiet-probe-stdout=(\\d+)', '--metric', 'size=xp-quiet-probe-stderr=(\\d+)',
+      '--', process.execPath, '-e', 'console.log("xp-quiet-probe-stdout=67"); console.error("xp-quiet-probe-stderr=43")',
+    ], deps);
+
+    assert.equal(code, 0, logs.stderr);
+    assert.deepEqual(echoed, []);
+    assert.deepEqual(fakeFlagsmith._getCalls().recordMetricsCalls.map(({ metrics }) => [metrics.bytes, metrics.size]), [[67, 43], [67, 43]]);
+  });
+
+  test('file overlays run alone even when other jobs are available', async () => {
+    const { deps, fakeRunner, fakeVariant } = createFakes();
+    let assignments = 0;
+    fakeVariant.applyVariant = cmd => ({
+      cmd,
+      env: {},
+      files: ++assignments === 2 ? [{ path: 'overlay.txt', content: 'variant' }] : [],
+      warnings: [],
+    });
+    let active = 0;
+    const order = [];
+    fakeRunner.runCommand = async ({ files }) => {
+      const kind = files.length ? 'overlay' : 'plain';
+      order.push(`start ${kind}`);
+      if (files.length) assert.equal(active, 0);
+      active++;
+      await new Promise(setImmediate);
+      active--;
+      order.push(`end ${kind}`);
+      return { exitCode: 0, durationMs: 10, metrics: {}, warnings: [] };
+    };
+
+    assert.equal(await main(['run', 'gzip', '--repeat', '3', '--jobs', '3', '--', 'echo', 'ok'], deps), 0);
+    assert.deepEqual(order, ['start plain', 'end plain', 'start overlay', 'end overlay', 'start plain', 'end plain']);
+  });
+
+  test('rejects invalid counts, stable units, and shared metrics files before evaluating', async () => {
+    for (const [args, message] of [
+      [['--repeat', '0'], /--repeat must be a positive integer/],
+      [['--jobs', '1.5'], /--jobs must be a positive integer/],
+      [['--repeat', '2', '--unit', 'machine'], /the same unit always gets the same variant/],
+      [['--repeat', '2', '--unit-id', 'custom'], /the same unit always gets the same variant/],
+      [['--repeat', '2', '--jobs', '2', '--metrics-file', 'metrics.json'], /runs would share the file/],
+    ]) {
+      const { deps, fakeFlagsmith, logs } = createFakes();
+      assert.equal(await main(['run', 'gzip', ...args, '--', 'echo', 'ok'], deps), 2);
+      assert.match(logs.stderr, message);
+      assert.equal(fakeFlagsmith._getCalls().evaluateCalls.length, 0);
+    }
+  });
+
+  test('explicit --repeat 1 preserves stable units and the exact exit code', async () => {
+    const { deps, logs, fakeRunner, fakeFlagsmith } = createFakes();
+    fakeRunner.runQuietly = () => assert.fail('single run should have terminal output');
+    fakeRunner.runCommand = async () => ({ exitCode: 7, durationMs: 10, metrics: {}, warnings: [] });
+    assert.equal(await main(['run', 'gzip', '--repeat', '1', '--unit', 'machine', '--', 'echo', 'ok'], deps), 7);
+    assert.equal(fakeFlagsmith._getCalls().evaluateCalls[0].transient, false);
+    assert.equal(logs.stdout, '');
+    assert.equal(logs.stderr, '');
+  });
+});
+
+function injectClock(deps) {
+  const sleeps = [];
+  let now = 0;
+  deps.now = () => now;
+  deps.sleep = async ms => { sleeps.push(ms); now += ms; };
+  return sleeps;
+}
+
+describe('CLI - waiting for results', () => {
+  test('refreshes once then polls stale and missing timestamps, prints fresh JSON', async () => {
+    const { deps, fakeAdmin, logs } = createFakes();
+    const sleeps = injectClock(deps);
+    const order = [];
+    const client = fakeAdmin.createAdmin();
+    fakeAdmin.createAdmin = () => client;
+    client.refreshResults = async id => order.push(['refresh', id]);
+    const requested = '2026-11-24T12:50:33.072307Z';
+    const responses = [
+      { results: { as_of: requested, refresh_requested_at: null } },
+      { results: { as_of: '2026-11-24T12:50:33.072306Z', refresh_requested_at: requested } },
+      { results: { as_of: requested, refresh_requested_at: requested } },
+    ];
+    let reads = 0;
+    client.getResults = async id => {
+      order.push(['get', id]);
+      return responses[reads++];
+    };
+
+    assert.equal(await main(['results', 'gzip', '--refresh', '--wait', '--json'], deps), 0);
+    assert.deepEqual(order, [['refresh', 40], ['get', 40], ['get', 40], ['get', 40]]);
+    assert.deepEqual(sleeps, [5000, 5000]);
+    assert.deepEqual(JSON.parse(logs.stdout), responses[2]);
+    assert.equal(logs.stderr, '');
+  });
+
+  test('times out at the deadline and prints the last fetched response', async () => {
+    const { deps, fakeAdmin, logs } = createFakes();
+    const sleeps = injectClock(deps);
+    const client = fakeAdmin.createAdmin();
+    fakeAdmin.createAdmin = () => client;
+    let reads = 0;
+    client.getResults = async () => ({ results: { payload: { poll: ++reads } } });
+
+    const code = await main(['results', 'gzip', '--wait', '--wait-timeout', '6', '--json'], deps);
+
+    assert.equal(code, 1);
+    assert.ok(fakeAdmin._getRefreshed());
+    assert.deepEqual(sleeps, [5000, 1000]);
+    assert.equal(reads, 2);
+    assert.deepEqual(JSON.parse(logs.stdout), { results: { payload: { poll: 2 } } });
+    assert.match(logs.stderr, /timed out after 6s/);
+  });
+});
+
+// Simulated Flagsmith result, with every arm above the inference floor.
+function experimentResults(key, srmPValue = 0.5) {
+  return {
+    results: {
+      as_of: '2026-11-24T12:50:33.368642Z',
+      refresh_requested_at: '2026-11-24T12:50:33.072307Z',
+      payload: {
+        srm_p_value: srmPValue,
+        metrics: [{
+          metric_id: 30,
+          variants: { control: { n: 60, sum: 5000 }, [key]: { n: 60, sum: 4100 } },
+          inference: { [key]: { ci_low: -0.2, ci_high: -0.05, chance_to_win: 0.99 } },
+        }],
+      },
+    },
+  };
+}
+
+describe('CLI - xp ab', () => {
+  test('--ship uses the selected custom primary metric', async () => {
+    const { deps, fakeAdmin, logs } = createFakes();
+    const client = fakeAdmin.createAdmin();
+    fakeAdmin.createAdmin = () => client;
+    const response = experimentResults('level_1');
+    const [duration] = response.results.payload.metrics;
+    response.results.payload.metrics.push({
+      metric_id: 32,
+      variants: { control: { n: 60, sum: 5000 }, level_1: { n: 60, sum: 5500 } },
+      inference: { level_1: { chance_to_win: 0.97 } },
+    });
+    duration.inference.level_1.chance_to_win = 0.0097;
+    client.getResults = async () => response;
+
+    const code = await main([
+      'ab', 'gzip', '--vars', 'level=6,1', '--runs', '1', '--max-runs', '1',
+      '--metric', 'score=score=(\\d+):up', '--primary', 'score', '--ship', '--', 'echo', 'score=9',
+    ], deps);
+
+    assert.equal(code, 0, logs.stderr);
+    assert.match(logs.stdout, /^score \(higher is better\) \[primary\]$/m);
+    assert.match(logs.stdout, /recommendation: ship level_1/);
+    assert.deepEqual(fakeAdmin._getCompleted(), { decision: 'ship', variant: 'level_1' });
+  });
+
+  test('rejects an unknown --primary before creating an experiment', async () => {
+    const { deps, fakeAdmin, logs } = createFakes();
+    fakeAdmin.createAdmin = () => assert.fail('admin was called');
+
+    const code = await main([
+      'ab', 'gzip', '--vars', 'level=6,1', '--metric', 'score=score=(\\d+):up',
+      '--primary', 'bytes', '--', 'echo', 'score=9',
+    ], deps);
+
+    assert.equal(code, 2);
+    assert.match(logs.stderr, /unknown --primary .*bytes.*duration_ms, success, score/);
+  });
+
+  test('starts, measures, waits for fresh results, then ships the recommended key', async () => {
+    const { deps, fakeAdmin, fakeRunner, fakeFlagsmith, logs } = createFakes();
+    const sleeps = injectClock(deps);
+    const client = fakeAdmin.createAdmin();
+    fakeAdmin.createAdmin = () => client;
+    const order = [];
+    const metrics = [];
+    const originalCreateMetric = client.createMetric;
+    client.createMetric = async input => {
+      metrics.push(input);
+      return originalCreateMetric(input);
+    };
+    const originalComplete = client.completeExperiment;
+    client.startExperiment = async id => order.push(['start', id]);
+    client.refreshResults = async id => order.push(['refresh', id]);
+    client.getResults = async id => {
+      order.push(['get', id]);
+      const response = experimentResults('level_1');
+      if (!sleeps.length) response.results.as_of = '2026-11-24T12:50:32Z';
+      return response;
+    };
+    client.completeExperiment = async (id, options) => {
+      order.push(['complete', id]);
+      return originalComplete(id, options);
+    };
+    let active = 0;
+    let peak = 0;
+    fakeRunner.runCommand = async ({ cmd, metricRules }) => {
+      order.push(['run']);
+      assert.deepEqual(cmd, ['echo', 'bytes:total=70 level:up:20 score=9']);
+      assert.deepEqual(metricRules.map(({ name, regex }) => [name, regex.exec(cmd[1])?.[1]]), [
+        ['bytes', '70'], ['level', '20'], ['score', '9'],
+      ]);
+      peak = Math.max(peak, ++active);
+      await new Promise(setImmediate);
+      active--;
+      return { exitCode: 4, durationMs: 10, metrics: { bytes: 70, level: 20, score: 9 }, warnings: [] };
+    };
+
+    const code = await main([
+      'ab', 'gzip', '--vars', 'level=6,1', '--runs', '2', '--jobs', '2', '--max-runs', '2', '--ship',
+      '--metric', 'bytes=bytes:total=(\\d+)', '--metric', 'level=level:up:(\\d+):down',
+      '--metric', 'score=score=(\\d+):up', '--', 'echo', 'bytes:total=70 level:up:20 score=9',
+    ], deps);
+
+    assert.equal(code, 0, logs.stderr);
+    assert.equal(peak, 2);
+    assert.deepEqual(order, [['start', 40], ['run'], ['run'], ['refresh', 40], ['get', 40], ['get', 40], ['complete', 40]]);
+    assert.deepEqual(sleeps, [5000]);
+    assert.equal(fakeAdmin._getCreatedExperiment().hypothesis, 'gzip: does the variant beat control?');
+    assert.deepEqual(metrics.map(({ name, event, aggregation, direction }) => [name, event, aggregation, direction]), [
+      ['duration_ms', 'gzip.duration_ms', 'mean', 'down'], ['success', 'gzip.success', 'occurrence', 'up'],
+      ['bytes', 'gzip.bytes', 'mean', 'down'], ['level', 'gzip.level', 'mean', 'down'], ['score', 'gzip.score', 'mean', 'up'],
+    ]);
+    assert.deepEqual(fakeFlagsmith._getCalls().recordMetricsCalls.map(({ metrics, success }) => [metrics.bytes, success]), [[70, false], [70, false]]);
+    assert.deepEqual(fakeAdmin._getCompleted(), { decision: 'ship', variant: 'level_1' });
+    assert.match(logs.stdout, /recommendation: ship level_1/);
+    assert.match(logs.stdout, /Variant 'level_1' \(option 30\) will be served to all units/);
+    assert.match(logs.stderr, /50 runs per arm/);
+  });
+
+  test('defaults to 120 serial runs and prints the exact ship command for JSON variants', async () => {
+    const { deps, fakeAdmin, fakeRunner, fakeFlagsmith, logs } = createFakes();
+    const client = fakeAdmin.createAdmin();
+    fakeAdmin.createAdmin = () => client;
+    client.getResults = async () => experimentResults('test_variant');
+    let assigned = 0;
+    const evaluate = fakeFlagsmith.evaluate;
+    fakeFlagsmith.evaluate = async options => ({
+      ...await evaluate(options), variant: assigned++ % 2 === 0 ? 'control' : 'test_variant',
+    });
+    let runs = 0;
+    let active = 0;
+    fakeRunner.runCommand = async () => {
+      runs++;
+      assert.equal(++active, 1);
+      await new Promise(setImmediate);
+      active--;
+      return { exitCode: 0, durationMs: 10, metrics: {}, warnings: [] };
+    };
+
+    const code = await main([
+      'ab', 'gzip', '--control', '{}', '--variant', 'test_variant={}', '--hypothesis', 'Reduce compressed size', '--', 'echo', 'ok',
+    ], deps);
+
+    assert.equal(code, 0);
+    assert.equal(runs, 120);
+    assert.equal(fakeAdmin._getCreatedExperiment().hypothesis, 'Reduce compressed size');
+    assert.equal(fakeAdmin._getCompleted(), null);
+    assert.match(logs.stdout, /^xp ship gzip test_variant$/m);
+    assert.doesNotMatch(logs.stderr, /50 runs per arm/);
+  });
+
+  test('tops up a skewed split in batches with the same jobs before refreshing results', async () => {
+    const { deps, fakeAdmin, fakeFlagsmith, fakeRunner, logs } = createFakes();
+    // Simulate a 72/48 split, then a 4/1 split, then a 2/1 split.
+    const assignments = [
+      ...Array(72).fill('control'), ...Array(48).fill('level_1'),
+      'control', 'level_1', 'control', 'control', 'control',
+      'level_1', 'control', 'control',
+    ];
+    let assigned = 0;
+    const evaluate = fakeFlagsmith.evaluate;
+    fakeFlagsmith.evaluate = async options => {
+      const variant = assignments[assigned++];
+      assert.ok(variant, 'unexpected extra assignment');
+      return { ...await evaluate(options), variant };
+    };
+
+    let started = 0;
+    let finished = 0;
+    const active = [0, 0, 0];
+    const peak = [0, 0, 0];
+    const run = fakeRunner.runCommand;
+    fakeRunner.runCommand = async options => {
+      const index = ++started;
+      const batch = index <= 120 ? 0 : index <= 125 ? 1 : 2;
+      peak[batch] = Math.max(peak[batch], ++active[batch]);
+      await new Promise(setImmediate);
+      active[batch]--;
+      finished++;
+      return run(options);
+    };
+    const client = fakeAdmin.createAdmin();
+    fakeAdmin.createAdmin = () => client;
+    client.refreshResults = async id => {
+      assert.equal(id, 40);
+      assert.equal(finished, 128);
+    };
+    client.getResults = async () => experimentResults('level_1');
+
+    const code = await main(['ab', 'gzip', '--vars', 'level=6,1', '--jobs', '2', '--', 'echo', 'ok'], deps);
+
+    assert.equal(code, 0, logs.stderr);
+    assert.equal(started, 128);
+    assert.deepEqual(peak, [2, 2, 2]);
+    assert.deepEqual(logs.stderr.match(/^xp: .*; running \d+ more$/gm), [
+      'xp: level_1 has 48 runs (< 50); running 5 more',
+      'xp: level_1 has 49 runs (< 50); running 3 more',
+    ]);
+    assert.doesNotMatch(logs.stderr, /reached --max-runs/);
+  });
+
+  test('caps attempts and warns before results when failed runs leave an arm short', async () => {
+    const { deps, fakeAdmin, fakeFlagsmith, fakeRunner, logs } = createFakes();
+    // Simulated assignments: null fails open to control. The fourth command fails.
+    const assignments = ['control', null, 'level_1', 'level_1', 'control'];
+    let assigned = 0;
+    const evaluate = fakeFlagsmith.evaluate;
+    fakeFlagsmith.evaluate = async options => {
+      const variant = assignments[assigned++];
+      assert.notEqual(variant, undefined, 'exceeded --max-runs');
+      if (variant === null) return { ok: false, error: 'simulated timeout' };
+      return { ...await evaluate(options), variant };
+    };
+    let runs = 0;
+    const run = fakeRunner.runCommand;
+    fakeRunner.runCommand = async options => ({ ...await run(options), exitCode: ++runs === 4 ? 7 : 0 });
+    const client = fakeAdmin.createAdmin();
+    fakeAdmin.createAdmin = () => client;
+    client.getResults = async () => {
+      assert.equal(runs, 5);
+      assert.match(logs.stderr, /^xp: warning: reached --max-runs 5; level_1 has 1 runs \(< 2\)$/m);
+      return experimentResults('level_1');
+    };
+
+    const code = await main([
+      'ab', 'gzip', '--vars', 'level=6,1', '--runs', '4', '--min-per-arm', '2', '--max-runs', '5', '--', 'echo', 'ok',
+    ], deps);
+
+    assert.equal(code, 0, logs.stderr);
+    assert.equal(runs, 5);
+    assert.deepEqual(logs.stderr.match(/^xp: .*; running \d+ more$/gm), [
+      'xp: control has 1 runs (< 2); running 1 more',
+    ]);
+    assert.match(logs.stdout, /recommendation: ship level_1/);
+  });
+
+  test('runs no extra batch when all arms meet --min-per-arm', async () => {
+    const { deps, fakeAdmin, fakeFlagsmith, logs } = createFakes();
+    const assignments = ['control', 'level_1', 'level_9', 'control', 'level_1', 'level_9'];
+    let assigned = 0;
+    const evaluate = fakeFlagsmith.evaluate;
+    fakeFlagsmith.evaluate = async options => {
+      const variant = assignments[assigned++];
+      assert.ok(variant, 'unexpected extra assignment');
+      return { ...await evaluate(options), variant };
+    };
+    const client = fakeAdmin.createAdmin();
+    fakeAdmin.createAdmin = () => client;
+    client.getResults = async () => experimentResults('level_1');
+
+    const code = await main(['ab', 'gzip', '--vars', 'level=6,1,9', '--runs', '6', '--min-per-arm', '2', '--', 'echo', 'ok'], deps);
+
+    assert.equal(code, 0, logs.stderr);
+    assert.equal(assigned, 6);
+    assert.doesNotMatch(logs.stderr, /; running \d+ more|reached --max-runs/);
+  });
+
+  test('rejects invalid top-up limits before creating an experiment', async () => {
+    for (const [options, message] of [
+      [['--min-per-arm', '0'], /--min-per-arm must be a positive integer/],
+      [['--max-runs', '3.5'], /--max-runs must be a positive integer/],
+      [['--max-runs', '3'], /--max-runs must be at least --runs/],
+    ]) {
+      const { deps, fakeAdmin, logs } = createFakes();
+      fakeAdmin.createAdmin = () => assert.fail('admin was called');
+      assert.equal(await main(['ab', 'gzip', '--vars', 'level=6,1', '--runs', '4', ...options, '--', 'echo', 'ok'], deps), 2);
+      assert.match(logs.stderr, message);
+    }
+  });
+
+  test('keeps control when the results table recommends it, even with --ship', async () => {
+    const { deps, fakeAdmin, logs } = createFakes();
+    const client = fakeAdmin.createAdmin();
+    fakeAdmin.createAdmin = () => client;
+    client.getResults = async () => experimentResults('level_1', 0.001);
+
+    const code = await main(['ab', 'gzip', '--vars', 'level=6,1', '--runs', '1', '--ship', '--', 'echo', 'ok'], deps);
+
+    assert.equal(code, 0);
+    assert.equal(fakeAdmin._getCompleted(), null);
+    assert.match(logs.stdout, /recommendation: keep control/);
+    assert.match(logs.stdout, /No variant won\. Nothing was shipped\./);
+    assert.match(logs.stderr, /reached --max-runs 3/);
+  });
+
+  test('does not ship when fresh results time out', async () => {
+    const { deps, fakeAdmin, logs } = createFakes();
+    const sleeps = injectClock(deps);
+    const client = fakeAdmin.createAdmin();
+    fakeAdmin.createAdmin = () => client;
+    client.getResults = async () => {
+      const response = experimentResults('level_1');
+      response.results.as_of = '2026-11-24T12:50:32Z';
+      return response;
+    };
+
+    const code = await main(['ab', 'gzip', '--vars', 'level=6,1', '--runs', '1', '--ship', '--', 'echo', 'ok'], deps);
+
+    assert.equal(code, 1);
+    assert.equal(sleeps.reduce((total, duration) => total + duration, 0), 180_000);
+    assert.match(logs.stdout, /recommendation: ship level_1/);
+    assert.match(logs.stderr, /timed out after 180s/);
+    assert.equal(fakeAdmin._getCompleted(), null);
+  });
+
+  test('fails for invalid regexes before setup and propagates setup and rollout failures', async () => {
+    const args = ['ab', 'gzip', '--vars', 'level=6,1', '--runs', '1', '--max-runs', '1', '--ship'];
+    for (const stage of ['validation', 'startExperiment', 'completeExperiment']) {
+      const { deps, fakeAdmin, fakeFlagsmith, logs } = createFakes();
+      const client = fakeAdmin.createAdmin();
+      fakeAdmin.createAdmin = () => client;
+      client.getResults = async () => experimentResults('level_1');
+      if (stage === 'validation') {
+        fakeAdmin.createAdmin = () => assert.fail('admin was called');
+        assert.equal(await main([...args, '--metric', 'bytes=[', '--', 'echo', 'ok'], deps), 2);
+        assert.match(logs.stderr, /invalid metric regex/);
+      } else {
+        client[stage] = async () => { throw new Error(`${stage} failed`); };
+        assert.equal(await main([...args, '--', 'echo', 'ok'], deps), 1);
+        assert.ok(logs.stderr.includes(`${stage} failed`));
+      }
+      assert.equal(fakeFlagsmith._getCalls().evaluateCalls.length, stage === 'completeExperiment' ? 1 : 0);
+    }
+  });
+
+  test('help includes the runnable ab example', async () => {
+    const { deps, logs } = createFakes();
+    assert.equal(await main(['help'], deps), 2);
+    assert.match(logs.stderr, /--min-per-arm N.*default 50/);
+    assert.match(logs.stderr, /--max-runs N.*default 3 times --runs/);
+    assert.ok(logs.stderr.includes("xp ab gzip --vars level=6,1 --runs 120 --jobs 4 --metric bytes='bytes=(\\d+)' --ship -- node quickstart/work.mjs {{level}}"));
+  });
+});
+
+describe('CLI - output for people and for CI', () => {
+  const strip = text => text.replace(/\x1b\[[\d;]*m/g, '');
+
+  test('results --markdown prints a Markdown report', async () => {
+    const { deps, logs } = createFakes();
+    deps.env = {};
+    assert.equal(await main(['results', 'test_flag', '--markdown'], deps), 0);
+    assert.match(logs.stdout, /^### xp · `test_flag`: /m);
+    assert.match(logs.stdout, /^\| metric \| variant \| n \| mean \| lift \| 95% CI \| chance to win \|$/m);
+    assert.ok(!logs.stdout.includes('Statistics:'));
+  });
+
+  test('in GitHub Actions the report is appended to the job summary', async () => {
+    const { deps, logs } = createFakes();
+    const file = join(tmpdir(), `xp-summary-${process.pid}-${Date.now()}.md`);
+    writeFileSync(file, '# earlier step\n');
+    deps.env = { GITHUB_STEP_SUMMARY: file };
+    try {
+      assert.equal(await main(['results', 'test_flag'], deps), 0);
+      assert.ok(logs.stdout.includes('Statistics:'), 'the terminal still gets the table');
+      const summary = readFileSync(file, 'utf8');
+      assert.ok(summary.startsWith('# earlier step\n'), 'appends, never overwrites');
+      assert.match(summary, /^### xp · `test_flag`: /m);
+    } finally {
+      unlinkSync(file);
+    }
+  });
+
+  test('a terminal gets colour and a one-line verdict; a pipe gets neither', async () => {
+    const piped = createFakes();
+    piped.deps.env = {};
+    await main(['results', 'test_flag'], piped.deps);
+    assert.ok(!piped.logs.stdout.includes('\x1b['));
+    assert.ok(!/^ (SHIP|KEEP control|NO VERDICT YET) /m.test(piped.logs.stdout));
+
+    const { deps, logs } = createFakes();
+    deps.stdout.isTTY = true;
+    deps.env = {};
+    await main(['results', 'test_flag'], deps);
+    assert.ok(logs.stdout.includes('\x1b['));
+    assert.match(strip(logs.stdout), /^ (SHIP \S+|KEEP control|NO VERDICT YET) {2}/m);
+    assert.equal(strip(logs.stdout).split('\n')[0], piped.logs.stdout.split('\n')[0]);
+  });
+
+  test('a terminal gets one live progress bar instead of milestone lines', async () => {
+    const { deps, fakeRunner, logs } = createFakes();
+    fakeRunner.runCommand = async () => ({ exitCode: 0, durationMs: 10, metrics: {}, warnings: [] });
+    deps.stderr.isTTY = true;
+    deps.env = {};
+    assert.equal(await main(['run', 'gzip', '--repeat', '20', '--jobs', '2', '--', 'echo', 'ok'], deps), 0);
+    const err = strip(logs.stderr);
+    assert.ok(!err.includes('runs finished'));
+    assert.equal(err.split('\r').length - 1, 20, 'one redraw per finished run');
+    assert.match(err, /▕█{24}▏ 20\/20 {2}\S+ \d+/);
+    assert.ok(err.endsWith('\n'));
   });
 });
