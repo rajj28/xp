@@ -72,77 +72,95 @@ Every measured run passed. Now that first rollout makes
 01:13.822 --> 01:14.184
 sense.
 
-01:15.650 --> 01:18.683
+01:15.650 --> 01:19.008
+Here is the experiment inside Flagsmith. Sixty runs on
+
+01:19.008 --> 01:22.367
+control, seventy on four workers. The estimated reduction stays
+
+01:22.367 --> 01:25.725
+between forty three and forty five percent. But count
+
+01:25.725 --> 01:29.083
+the local attempts and you get one more. That
+
+01:29.083 --> 01:32.442
+run hit a timeout. The tests still ran on
+
+01:32.442 --> 01:35.054
+control, and the fallback contributed no measurement.
+
+01:37.850 --> 01:40.883
 Here's a harder call. An agent needs the value
 
-01:18.683 --> 01:21.717
+01:40.883 --> 01:43.917
 of a feature flag three times. Should it launch
 
-01:21.717 --> 01:24.750
+01:43.917 --> 01:46.950
 the official command line tool each time, or reuse
 
-01:24.750 --> 01:27.109
+01:46.950 --> 01:49.309
 a session with the official MCP server?
 
-01:28.583 --> 01:31.896
+01:50.783 --> 01:54.096
 Watch the value each tool returns. Build cache, version
 
-01:31.896 --> 01:35.209
+01:54.096 --> 01:57.409
 two. We check that value on every read. A
 
-01:35.209 --> 01:38.522
+01:57.409 --> 02:00.722
 fast wrong answer fails the task. Flagsmith assigns a
 
-01:38.522 --> 01:40.362
+02:00.722 --> 02:02.562
 fresh client for each trial.
 
-01:41.817 --> 01:44.832
+02:04.017 --> 02:07.032
 Across a hundred and thirty two tasks, both tools
 
-01:44.832 --> 01:47.847
+02:07.032 --> 02:10.047
 got every read right. The three reads took roughly
 
-01:47.847 --> 01:50.861
+02:10.047 --> 02:13.061
 half the time with MCP. Include the wrapper, and
 
-01:50.861 --> 01:53.876
+02:13.061 --> 02:16.076
 the whole command was still about forty one percent
 
-01:53.876 --> 01:54.211
+02:16.076 --> 02:16.411
 quicker.
 
-01:55.683 --> 01:58.559
+02:17.883 --> 02:20.759
 So what happens when a real agent shows up?
 
-01:58.559 --> 02:01.435
+02:20.759 --> 02:23.635
 This is a separate check after the timing experiment.
 
-02:01.435 --> 02:04.311
+02:23.635 --> 02:26.511
 A local Qwen model follows the shipped flag and
 
-02:04.311 --> 02:06.867
+02:26.511 --> 02:29.067
 asks the read only tool for its value.
 
-02:08.350 --> 02:11.592
+02:30.550 --> 02:33.792
 There's the answer. Six follow up tasks also picked
 
-02:11.592 --> 02:14.833
+02:33.792 --> 02:37.033
 the shipped route. These timings came from one Windows
 
-02:14.833 --> 02:18.075
+02:37.033 --> 02:40.275
 machine, with the server already running. They measure the
 
-02:18.075 --> 02:20.956
+02:40.275 --> 02:43.156
 tool workload. The model check verifies the handoff.
 
-02:22.417 --> 02:25.939
+02:44.617 --> 02:48.139
 Try it with a command your team actually runs.
 
-02:25.939 --> 02:29.461
+02:48.139 --> 02:51.661
 Clone xp, start the quickstart, and watch the assignment
 
-02:29.461 --> 02:32.983
+02:51.661 --> 02:55.183
 after rollout. The repository has both experiments, the raw
 
-02:32.983 --> 02:35.723
+02:55.183 --> 02:57.923
 observations, and the commands to replay them.
