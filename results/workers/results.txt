@@ -1,0 +1,11 @@
+Variant        n      mean     lift      CI (95%)       chance_to_win
+───────────────────────────────────────────────────────────────────────────
+w8                  61   7132.69    -1.04%    [-1.61%, -0.47%]          99.98%
+control             69   7207.81     0.00%                   -               -
+
+Statistics:
+  winner: w8
+  significant: yes
+  p-value: -
+  recommendation: ship w8
+

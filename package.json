@@ -1,0 +1,12 @@
+{
+  "name": "xp-prototype",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Run any command as a Flagsmith experiment (prototype)",
+  "type": "module",
+  "bin": { "xp": "bin/xp.mjs" },
+  "engines": { "node": ">=20" },
+  "scripts": { "test": "node --test test/*.test.mjs exp/agent/*.test.mjs exp/build/*.test.mjs exp/drift/*.test.mjs exp/fleet/*.test.mjs" },
+  "dependencies": { "@flagsmith/flagsmith": "12.6.0" },
+  "license": "MIT"
+}

@@ -1,0 +1,108 @@
+{
+  "results": {
+    "as_of": "2026-11-24T20:03:52.738087Z",
+    "last_error_at": null,
+    "refresh_requested_at": "2026-11-24T20:03:52.391928Z",
+    "payload": {
+      "metrics": [
+        {
+          "variants": {
+            "control": {
+              "n": 72,
+              "sum": 239206.7,
+              "sum_squares": 795950134.4699998
+            },
+            "threads": {
+              "n": 62,
+              "sum": 202801.2,
+              "sum_squares": 664551410.58
+            },
+            "no-isolate": {
+              "n": 64,
+              "sum": 221686.69999999995,
+              "sum_squares": 768476630.6499999
+            }
+          },
+          "inference": {
+            "threads": {
+              "lift": -0.015449521406624735,
+              "ci_low": -0.029262632874858203,
+              "ci_high": -0.0016364099383912659,
+              "chance_to_win": 0.9858159048849023
+            },
+            "no-isolate": {
+              "lift": 0.042602642400902446,
+              "ci_low": 0.030702131923718193,
+              "ci_high": 0.0545031528780867,
+              "chance_to_win": 1.137645533333398e-12
+            }
+          },
+          "metric_id": 11,
+          "conversions_timeseries": null
+        },
+        {
+          "variants": {
+            "control": {
+              "n": 72,
+              "sum": 72,
+              "sum_squares": 72
+            },
+            "threads": {
+              "n": 62,
+              "sum": 62,
+              "sum_squares": 62
+            },
+            "no-isolate": {
+              "n": 64,
+              "sum": 64,
+              "sum_squares": 64
+            }
+          },
+          "inference": {
+            "threads": {
+              "lift": 0,
+              "ci_low": 0,
+              "ci_high": 0,
+              "chance_to_win": 0.5
+            },
+            "no-isolate": {
+              "lift": 0,
+              "ci_low": 0,
+              "ci_high": 0,
+              "chance_to_win": 0.5
+            }
+          },
+          "metric_id": 12,
+          "conversions_timeseries": {
+            "points": [
+              {
+                "bucket": "2026-11-24T19:00:00+00:00",
+                "converted_identities": {
+                  "control": 72,
+                  "threads": 62,
+                  "no-isolate": 64
+                }
+              }
+            ],
+            "granularity": "hour"
+          }
+        }
+      ],
+      "srm_p_value": null,
+      "exposures_timeseries": {
+        "points": [
+          {
+            "bucket": "2026-11-24T19:00:00+00:00",
+            "new_identities": {
+              "control": 72,
+              "threads": 62,
+              "no-isolate": 64
+            }
+          }
+        ],
+        "granularity": "hour"
+      }
+    },
+    "is_final": false
+  }
+}

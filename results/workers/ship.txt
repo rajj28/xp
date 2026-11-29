@@ -1,0 +1,2 @@
+Experiment completed. Rollout decision: ship
+  Variant 'w8' (option 13) will be served to all units.

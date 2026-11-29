@@ -1,0 +1,9 @@
+Created:
+  feature: 13 (xp_fork)
+  experiment: 13 (xp_fork)
+  variant: fresh -> option 14
+  metric: duration_ms -> 27
+  metric: success -> 28
+  metric: fixed -> 29
+  metric: tokens -> 30
+  metric: agent_s -> 31

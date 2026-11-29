@@ -1,0 +1,1 @@
+{"ts":"2026-11-24T20:09:26.239Z","flag":"xp_k2_canary","unitKind":"run","identifier":"xp-run-b361e5715079eb0f","variant":"control","inExperiment":true,"failOpen":false,"exitCode":1,"durationMs":128411.7,"metrics":{"task_success":0,"tokens":56968,"agent_exit":0,"agent_s":128.28877519999998,"test_ms":18.754300000000512},"overheadMs":92}
