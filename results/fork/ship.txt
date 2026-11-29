@@ -1,2 +1,0 @@
-Experiment completed. Rollout decision: keep_control
-  Control value will be served to all units.

@@ -1,4 +1,0 @@
-{"ts":"2026-11-25T18:18:46.493Z","flag":"xp_k3_rehearsal","unitKind":"run","identifier":"xp-run-1441d18dc7cf909b","variant":"control","inExperiment":false,"failOpen":true,"exitCode":0,"durationMs":71.6,"metrics":{},"overheadMs":17}
-{"ts":"2026-11-25T18:18:47.983Z","flag":"xp_k3_rehearsal","unitKind":"run","identifier":"xp-run-12fb676968806d86","variant":"control","inExperiment":false,"failOpen":true,"exitCode":0,"durationMs":48.3,"metrics":{},"overheadMs":18}
-{"ts":"2026-11-25T18:19:33.795Z","flag":"xp_k3_rehearsal","unitKind":"run","identifier":"xp-run-9852712d29587a83","variant":"conventions","inExperiment":false,"failOpen":false,"exitCode":0,"durationMs":54.6,"metrics":{},"overheadMs":250}
-{"ts":"2026-11-25T18:19:35.396Z","flag":"xp_k3_rehearsal","unitKind":"run","identifier":"xp-run-74dcf94c976f4d08","variant":"conventions","inExperiment":false,"failOpen":false,"exitCode":0,"durationMs":47.1,"metrics":{},"overheadMs":2300}

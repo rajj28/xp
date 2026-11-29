@@ -1,9 +1,0 @@
-node_modules/
-out/
-.xp-metrics.json
-xp.config.json
-*.log
-.env
-.secrets/
-.xp-admin.json
-.xp-quickstart/

@@ -1,9 +1,0 @@
-| source | n | mean (ms) | diff (ms) | 95% CI low | 95% CI high |
-|--------|---|-----------|-----------|------------|-------------|
-| xp b vs control | 37 | control=636.69 b=634.00 | -2.69 | -53.41 | 48.02 |
-
-| metric | value |
-|--------|-------|
-| xp runs analyzed | 37 |
-| drift (Spearman order vs duration) | 0.308 |
-| drift (hyperfine "C:\Program Files\nodejs\node.exe" "D:\t3-wt\run-a\exp\drift\bench.mjs") | 0.161 |
