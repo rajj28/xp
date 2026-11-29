@@ -4,9 +4,9 @@
 
 Teams pick test settings and agent tools before they have measured the tradeoffs. xp runs their existing command with variants assigned by self-hosted Flagsmith, records correctness and time, and rolls out the winner through the same flag. In this demo, the full command for a three-read task took **41% less time** with MCP, and the team test command took **44% less time** with four workers.
 
-**Toggle Wars Track 3** | [Watch the 1:39 demo](https://github.com/rajj28/xp/releases/download/v1.1.0/xp-toggle-wars-demo.mp4) | [Run it locally](#run-it-locally) | [Inspect the evidence](#demo-evidence) | [Connect your team](#connect-your-teams-flagsmith)
+**Toggle Wars** | [Watch the 2:37 demo](https://rajj28.github.io/xp/) | [Run it locally](#run-it-locally) | [Inspect the evidence](#demo-evidence) | [Connect your team](#connect-your-teams-flagsmith)
 
-At **0:00** xp compares the official Flagsmith CLI with the official MCP server and a local Qwen agent verifies the shipped route. At **0:33** a developer clones xp in VS Code, connects a Flagsmith project and environment, and sees the existing test command run with the winning setting.
+Watch the first test run after rollout pick up four workers and pass all 66 tests. Then follow the CLI versus MCP experiment from its timing measurements to a local Qwen agent reading the flag through the shipped route.
 
 ## Run it locally
 
